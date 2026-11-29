@@ -15,10 +15,16 @@
 //     qu'il comprend de chaque signalement, sans rien enregistrer ;
 //   - autre groupe → le bot en sort aussitôt (personne ne peut l'utiliser pour injecter de faux signalements) ;
 //   - pas encore de TG_CHAT_ID (installation) → le bot n'enregistre rien, reste muet et note l'identifiant du groupe.
-// Rien n'est jamais posté dans le groupe de signalement. Ni le texte des messages ni leur auteur ne sont enregistrés : seulement une
-// empreinte du message (anti-doublon), une empreinte « personne + arrêt + jour » (une seule voix par personne et par
-// arrêt chaque jour, comme dans l'app) et, 30 minutes au plus, une empreinte de l'auteur pour relier ses messages qui
-// se suivent, toutes salées, donc non réversibles.
+// Ni le texte des messages ni leur auteur ne sont enregistrés : seulement une empreinte du message (anti-doublon), une
+// empreinte « personne + arrêt + jour » (une seule voix par personne et par arrêt chaque jour, comme dans l'app) et,
+// 30 minutes au plus, une empreinte de l'auteur pour relier ses messages qui se suivent, toutes salées, donc non
+// réversibles.
+//
+// Relais (TG_RELAIS, désactivé par défaut) : le bot publie dans le groupe les signalements faits dans l'app, et
+// seulement ceux-là (relayText, decideRelais ; envoi par index.ts). Pas de boucle : un signalement venu de Telegram
+// n'est jamais republié, et le bot ne tire jamais de signalement de ses propres messages, d'un de ses messages
+// transféré ni d'une copie d'un relais (marque « app Vigie » dans le texte). Une réponse d'une personne à un relais
+// (« partis », « toujours là ») compte comme n'importe quelle réponse : c'est une information nouvelle.
 
 const ENC = new TextEncoder();
 const hex = (buf) => [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, "0")).join("");
@@ -31,7 +37,9 @@ export async function hmac(key, msg) {
 // Secret du webhook (en-tête X-Telegram-Bot-Api-Secret-Token) et sel des empreintes, tirés du jeton du bot :
 // aucun secret de plus à gérer. Même calcul dans tools/bot_telegram.py.
 export async function deriveSecrets(token, salt) {
-  return { webhook: (await hmac(token, "vigie-webhook")).slice(0, 48), salt: salt || (await hmac(token, "vigie-salt")) };
+  return { webhook: (await hmac(token, "vigie-webhook")).slice(0, 48), salt: salt || (await hmac(token, "vigie-salt")),
+    // clé de l'appel « nouveau signalement de l'app » (déclencheur de la base → fonction), voir index.ts
+    relais: (await hmac(token, "vigie-relais")).slice(0, 48) };
 }
 
 const DAY = new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Zurich", year: "numeric", month: "2-digit", day: "2-digit" });
@@ -85,8 +93,14 @@ const FRESH = 15 * 60000;   // une suite : 15 minutes au plus après le message 
 const isGroup = (c) => c && (c.type === "group" || c.type === "supergroup");
 // message de test qui ressemble à un signalement sans arrêt reconnu : le bot le dit (sinon il reste muet)
 const RE_ATTEMPT = /\b(contr\w*|agents?|panne\w*|retard\w*|devi\w*|accident\w*|partis?|bloque\w*|perturb\w*|bonde\w*)\b/;
+// marque des relais (texte normalisé) : « Signalé dans l'app Vigie », « d'après l'app Vigie »
+const RE_RELAIS = /\bapp vigie\b/;
+const HM = new Intl.DateTimeFormat("fr-CH", { timeZone: "Europe/Zurich", hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
+const RELAIS_FRAIS = 10 * 60000;      // un signalement de l'app plus ancien n'est plus publié (déclencheur en panne…)
+const RELAIS_FENETRE = 15 * 60000;    // un seul message par arrêt et par type dans ce délai
+const RELAIS_FIN = 2 * 3600000;       // « plus là » publié en réponse au message de l'arrêt, s'il a moins de 2 h
 
-export function createBot({ C, stops, lignes, chatId, testIds, salt, site }) {
+export function createBot({ C, stops, lignes, chatId, testIds, salt, site, botId, relais }) {
   const gaz = C.buildGazetteer(stops);
   const net = C.buildNetwork(lignes);
   const group = String(chatId || "").trim();
@@ -95,6 +109,19 @@ export function createBot({ C, stops, lignes, chatId, testIds, salt, site }) {
   const SITE = (site || "https://vigie-lausanne.ch").replace(/\/$/, "");
   const name = (id) => (gaz.byId.get(id) || {}).name || id;
   const serves = (id, line) => ((gaz.byId.get(id) || {}).lines || []).includes(line);
+  const SELF = String(botId || "").trim();                         // identifiant Telegram du bot (début du jeton)
+  const RELAIS = relais === "groupe" || relais === "test" ? relais : "";
+
+  // Message dont le bot ne tire jamais de signalement (pas de boucle avec le relais) : le sien, un des siens transféré,
+  // ou une copie d'un relais (« … dans l'app Vigie »). Renvoie la raison, ou null.
+  function relayed(msg) {
+    const fo = msg.forward_origin;
+    const fwd = String((fo && fo.type === "user" && fo.sender_user && fo.sender_user.id) || (msg.forward_from && msg.forward_from.id) || "");
+    if (SELF && msg.from && String(msg.from.id) === SELF) return "message du bot lui-même";
+    if (SELF && fwd === SELF) return "message du bot transféré";
+    if (RE_RELAIS.test(C.normalize(msg.text ?? msg.caption ?? ""))) return "copie d'un signalement de l'app relayé";
+    return null;
+  }
 
   // Arrêts visés par « direction X » quand X n'est pas sur la ligne : ceux de la même commune (« direction Pully » →
   // Pully, Val-Vert) ou dont le nom contient X (« direction Malley » → Prilly-Malley, Gare/aréna)
@@ -344,6 +371,43 @@ export function createBot({ C, stops, lignes, chatId, testIds, salt, site }) {
     };
     return what + " à " + where(p.stopId, w) + (more || []).map((m) => " ; aussi à " + where(m.id, m.way)).join("");
   }
+  // Texte publié dans le groupe pour un signalement de l'app : lisible, relu correctement par le parseur quand quelqu'un
+  // y répond (« partis » → fin à cet arrêt), et marqué « app Vigie » pour que le bot ne le reprenne jamais.
+  function relayText(s) {
+    const when = HM.format(new Date(s.at));
+    if (s.kind === "fin") {
+      return (s.of_kind === "perturbation" ? "✅ Perturbation terminée à " : "✅ Plus de contrôle à ") + name(s.stop_id) +
+        ", d’après l’app Vigie (" + when + ")";
+    }
+    const d = describe({ kind: s.kind, sub: s.sub, stopId: s.stop_id }, { line: s.line || null, dir: s.direction || null });
+    return (s.kind === "controle" ? "🚨 " : "⚠️ ") + d.charAt(0).toUpperCase() + d.slice(1) +
+      "\n📱 Signalé dans l’app Vigie à " + when;
+  }
+
+  // Faut-il publier ce signalement ? s : { kind, sub, of_kind, stop_id, line, direction, src, at } ; sent : messages
+  // déjà publiés pour des signalements de l'app [{ signalement, stop_id, kind, message_id, at, fin }] ; now en ms.
+  // → { action: "envoyer" } | { action: "repondre", reply_to, base } (fin, en réponse au message de l'arrêt) |
+  //   { action: "ignorer", raison }, avec text pour les deux premières.
+  function decideRelais(s, sent, now) {
+    const at = Date.parse(s.at);
+    if (s.src !== "app") return { action: "ignorer", raison: "venu de Telegram : jamais republié" };
+    if (!(now - at <= RELAIS_FRAIS)) return { action: "ignorer", raison: "trop ancien" };
+    if (!gaz.byId.has(s.stop_id)) return { action: "ignorer", raison: "arrêt inconnu" };
+    if (s.kind === "fin") {
+      const of = s.of_kind === "perturbation" ? "perturbation" : "controle";
+      const base = sent.filter((m) => m.stop_id === s.stop_id && m.kind === of && m.message_id && !m.fin &&
+        Date.parse(m.at) <= at && at - Date.parse(m.at) <= RELAIS_FIN).sort((a, b) => Date.parse(b.at) - Date.parse(a.at))[0];
+      if (!base) return { action: "ignorer", raison: "aucun message publié à cet arrêt" };
+      return { action: "repondre", reply_to: base.message_id, base: base.signalement, text: relayText(s) };
+    }
+    if (s.kind !== "controle" && s.kind !== "perturbation") return { action: "ignorer", raison: "type inconnu" };
+    // un seul message par arrêt et par type en 15 minutes, sauf si ce message a déjà reçu sa fin (ils sont revenus)
+    if (sent.some((m) => m.stop_id === s.stop_id && m.kind === s.kind && !m.fin && Math.abs(at - Date.parse(m.at)) <= RELAIS_FENETRE)) {
+      return { action: "ignorer", raison: "déjà publié à cet arrêt il y a moins de 15 minutes" };
+    }
+    return { action: "envoyer", text: relayText(s) };
+  }
+
   const SUITE = {
     complete: " (complète le signalement d'avant)",
     precise: " (avec la ligne et le sens du message d'avant)",
@@ -365,7 +429,8 @@ export function createBot({ C, stops, lignes, chatId, testIds, salt, site }) {
     "perturbation, « partis »). Un message qui suit le tien (« ils montent dans le 8 ») complète ton signalement. Je ne " +
     "garde que le type, l'arrêt, la ligne, le sens et l'heure : jamais le texte ni l'auteur (une empreinte chiffrée sert " +
     "seulement à ne pas compter deux fois la même personne, et à relier tes messages qui se suivent pendant 30 minutes). " +
-    "Je ne poste rien dans le groupe.\n\n" +
+    (RELAIS === "groupe" ? "Dans le groupe, je publie aussi les signalements faits dans l'app Vigie, jamais ceux qui viennent du groupe.\n\n"
+      : "Je ne poste rien dans le groupe.\n\n") +
     "Pour essayer, écris-moi ici un message comme dans le groupe : je te dis ce que je comprends, sans rien enregistrer.\n\n" +
     "Confidentialité : " + SITE + "/confidentialite.html";
 
@@ -387,7 +452,9 @@ export function createBot({ C, stops, lignes, chatId, testIds, salt, site }) {
     const text = (msg.text ?? msg.caption ?? "").trim();
     if (/^\/(start|aide|help)(@\w+)?\b/i.test(text)) {
       return "Groupe de test : je réponds ici ce que je comprends de chaque signalement, sans rien enregistrer. " +
-        "Dans le groupe de signalement, je ne poste jamais rien. Carte : " + SITE;
+        (RELAIS === "test" ? "J'y publie aussi les signalements faits dans l'app Vigie (essai du relais). "
+          : RELAIS === "groupe" ? "Dans le groupe de signalement, je publie les signalements faits dans l'app Vigie. "
+          : "Dans le groupe de signalement, je ne poste jamais rien. ") + "Carte : " + SITE;
     }
     if (r.p.usable) return understood(r) + " Groupe de test : rien n'est enregistré.";
     if (r.pending && !fromBot) return pendingText(r);
@@ -450,8 +517,12 @@ export function createBot({ C, stops, lignes, chatId, testIds, salt, site }) {
       };
       return { r, save };
     };
+    const echo = relayed(msg);
     if (msg.chat.type === "private") {
-      if (!edited) {
+      if (!edited && echo) {
+        out.reply = { method: "sendMessage", chat_id: msg.chat.id, text: "C'est un signalement fait dans l'app Vigie et " +
+          "publié par le bot : il est déjà sur la carte, je ne le compte pas une deuxième fois.", link_preview_options: { is_disabled: true } };
+      } else if (!edited && !echo) {
         const text = (msg.text ?? msg.caption ?? "").trim();
         const { r, save } = await interpretWithMemory();
         if (text && !/^\/(start|aide|help)\b/i.test(text)) save(r.p.usable && !r.suite ? await toRow(msg, r.p, r.way) : null);
@@ -461,6 +532,7 @@ export function createBot({ C, stops, lignes, chatId, testIds, salt, site }) {
     }
     if (!isGroup(msg.chat)) return out;
     if (tests.has(String(msg.chat.id))) {
+      if (echo) { out.log.push(`groupe de test : ${echo}, ignoré (pas de boucle)`); return out; }
       // un autre bot (signalement anonyme) : réponse seulement à un signalement compris, jamais à une réponse (pas de
       // conversation entre bots)
       let text = null;
@@ -480,6 +552,8 @@ export function createBot({ C, stops, lignes, chatId, testIds, salt, site }) {
       out.log.push(`message d'un autre groupe (${msg.chat.id}) : le bot en sort`);
       return out;
     }
+    // relais d'un signalement de l'app (le bot lui-même, transféré, recopié) : déjà sur la carte, jamais relu
+    if (echo) { out.log.push(`${echo} : ignoré (pas de boucle)`); return out; }
     // messages d'autres bots : ceux du bot de signalement anonyme comptent (sans voix personnelle) ; les réponses d'un
     // bot à un message (commandes, accueil…) sont ignorées
     if (fromBot && msg.reply_to_message) return out;
@@ -507,5 +581,5 @@ export function createBot({ C, stops, lignes, chatId, testIds, salt, site }) {
     return out;
   }
 
-  return { handle, interpret, describe };
+  return { handle, interpret, describe, relayText, decideRelais };
 }

@@ -51,6 +51,10 @@ create index if not exists appareils_device_at on vigie_private.appareils (devic
 -- empreinte salée (jamais l'identifiant Telegram), avec l'arrêt, la ligne et le sens de son dernier message ; effacée
 -- après 30 minutes (par le bot et par la tâche « vigie-purge-suites » de purge.sql). La fonction telegram la crée
 -- aussi si elle manque. Illisible pour l'app (schéma vigie_private).
+-- Relais des signalements de l'app vers le groupe Telegram (TG_RELAIS) : tables vigie_private.relais (ce que chaque
+-- signalement de l'app est devenu : message publié ou raison, gardé 2 jours) et relais_config, fonction
+-- vigie_private.relayer() et déclencheur vigie_relais (extension pg_net) : créés ou retirés par la fonction telegram
+-- elle-même selon TG_RELAIS (supabase/functions/telegram/index.ts), rien à faire ici.
 create table if not exists vigie_private.suites (
   auteur text primary key,
   at timestamptz not null default now(),

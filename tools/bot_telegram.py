@@ -5,10 +5,12 @@ Vigie — installation du bot Telegram, appelée par .github/workflows/bot.yml (
     python3 tools/bot_telegram.py webhook   branche Telegram sur la fonction Supabase et la teste en ligne
 
 Variables : TELEGRAM_BOT_TOKEN, TG_CHAT_ID (vide pendant l'installation), TG_TEST_CHAT_ID (groupes de test, séparés
-par des virgules), SUPABASE_URL (sinon vigie.config.json). Un groupe s'écrit avec son identifiant (-100…) ou le lien
-d'un de ses messages (appui long sur un message → Copier le lien) : check le traduit en identifiant.
+par des virgules), TG_RELAIS (« test » ou « groupe » : publier les signalements de l'app ; vide : non), SUPABASE_URL
+(sinon vigie.config.json). Un groupe s'écrit avec son identifiant (-100…) ou le lien d'un de ses messages (appui long
+sur un message → Copier le lien) : check le traduit en identifiant.
 Résultats : annotations GitHub (::notice / ::warning / ::error) ; pour check, mode=off|setup|deploy dans GITHUB_OUTPUT et
-les identifiants vérifiés dans GITHUB_ENV (VIGIE_TG_CHAT_ID, VIGIE_TG_TEST_CHAT_ID), que le déploiement utilise.
+les valeurs vérifiées dans GITHUB_ENV (VIGIE_TG_CHAT_ID, VIGIE_TG_TEST_CHAT_ID, VIGIE_TG_RELAIS), que le déploiement
+utilise.
 TELEGRAM_API remplace https://api.telegram.org (tests).
 """
 from __future__ import annotations
@@ -214,6 +216,49 @@ def check_group(token: str, me: dict, chat: str, reads_all: bool, test: bool) ->
              "dans @BotFather")
 
 
+def can_post(token: str, me: dict, chat: str) -> bool | None:
+    """Le bot peut-il écrire dans ce groupe ? None si Telegram ne répond pas."""
+    try:
+        info = tg(token, "getChat", chat_id=chat)
+        member = tg(token, "getChatMember", chat_id=chat, user_id=me["id"])
+    except RuntimeError:
+        return None
+    status = member.get("status")
+    if status in ("creator", "administrator"):
+        return True                         # un admin écrit toujours dans un groupe (même sans aucun droit)
+    if status == "restricted":
+        return bool(member.get("can_send_messages"))
+    if status == "member":
+        return (info.get("permissions") or {}).get("can_send_messages", True) is not False
+    return False
+
+
+def check_relais(token: str, me: dict, chat: str, tests: list[str], raw: str) -> str:
+    """TG_RELAIS : « groupe » (publier les signalements de l'app dans le groupe de signalement), « test » (dans le
+    premier groupe de test, pour essayer) ou vide. Renvoie la valeur à donner à la fonction (vide si impossible)."""
+    mode = raw.strip().lower()
+    if not mode:
+        note("notice", "Relais", "désactivé : le bot ne publie rien dans les groupes (variable TG_RELAIS : « test » ou « groupe »)")
+        return ""
+    if mode not in ("test", "groupe"):
+        note("warning", "Relais", f"TG_RELAIS = « {raw.strip()} » : écris « test » (essai dans le groupe de test) ou « groupe » "
+             "(groupe de signalement), ou supprime la variable. Relais désactivé")
+        return ""
+    cible = chat if mode == "groupe" else (tests[0] if tests else "")
+    if not cible:
+        need = "TG_CHAT_ID (groupe de signalement)" if mode == "groupe" else "TG_TEST_CHAT_ID (groupe de test)"
+        note("warning", "Relais", f"TG_RELAIS = {mode}, mais il manque {need}. Relais désactivé")
+        return ""
+    if can_post(token, me, cible) is False:
+        note("warning", "Relais", "le bot n'a pas le droit d'écrire dans ce groupe : demande aux admins de l'autoriser "
+             "(ou de le passer admin, sans aucun droit). Relais désactivé")
+        return ""
+    where = "le groupe de signalement" if mode == "groupe" else "le groupe de test"
+    note("notice", "Relais", f"actif : les signalements faits dans l'app seront publiés dans {where} (jamais ceux qui "
+         "viennent de Telegram)")
+    return mode
+
+
 def check(token: str, chat_raw: str, tests_raw: list[str]) -> None:
     me = tg(token, "getMe")
     reads_all = bool(me.get("can_read_all_group_messages"))
@@ -234,7 +279,8 @@ def check(token: str, chat_raw: str, tests_raw: list[str]) -> None:
     for cid in (chat, *tests):
         if cid:
             print(f"::add-mask::{cid}", flush=True)
-    export(VIGIE_TG_CHAT_ID=chat, VIGIE_TG_TEST_CHAT_ID=",".join(sorted(tests)))
+    relais = check_relais(token, me, chat, sorted(tests), os.environ.get("TG_RELAIS", ""))
+    export(VIGIE_TG_CHAT_ID=chat, VIGIE_TG_TEST_CHAT_ID=",".join(sorted(tests)), VIGIE_TG_RELAIS=relais)
     # déploiement dès qu'il y a un groupe de signalement ou un groupe de test (où le bot répond sans rien enregistrer)
     output(mode="deploy" if chat or tests else "setup")
     for t in sorted(tests):
@@ -284,15 +330,21 @@ def webhook(token: str) -> None:
     print(f"::add-mask::{secret}", flush=True)
     url = supabase_url() + "/functions/v1/telegram"
     # 1) la fonction répond et refuse les appels sans le secret (quelques secondes après le déploiement)
-    status = 0
+    status, body = 0, ""
     for _ in range(12):
-        status, _body = call_function(url, None, None)
+        status, body = call_function(url, None, None)
         if status == 200:
             break
         time.sleep(5)
     if status != 200:
         note("error", "Fonction", f"{url} ne répond pas (HTTP {status})")
         return
+    # état du relais des signalements de l'app (déclencheur posé dans la base, ou pourquoi pas)
+    etat = next((ligne for ligne in body.splitlines() if ligne.startswith("relais")), "")
+    if "impossible" in etat or "injoignable" in etat:
+        note("warning", "Relais", etat + " : rien ne sera publié tant que ce n'est pas réglé")
+    elif "actif" in etat or "en cours" in etat:
+        note("notice", "Relais", etat)
     status, _body = call_function(url, {"update_id": 1}, None)
     if status != 401:
         note("error", "Fonction", f"appel sans secret : HTTP {status} au lieu de 401")

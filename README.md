@@ -196,8 +196,9 @@ Avec l'accord de ses admins, le bot lit le groupe Telegram de signalement et met
 - s'il cite un arrêt, il devient un signalement `telegram` (poids 0,45 contre 0,60 pour l'app) à l'heure du message. Ni le
   texte ni l'auteur ne sont enregistrés : seulement une empreinte du message (anti-doublon) et une empreinte « personne +
   arrêt + jour » (une seule voix), salées et non réversibles. Un message modifié met à jour son signalement ;
-- le bot ne poste rien dans le groupe. En privé, il explique ce qu'il fait et répond ce qu'il comprend d'un message, sans
-  rien enregistrer (pratique pour tester). Ajouté à un autre groupe, il en sort aussitôt.
+- le bot ne poste rien dans le groupe, sauf les signalements de l'app si le relais est activé (ci-dessous). En privé, il
+  explique ce qu'il fait et répond ce qu'il comprend d'un message, sans rien enregistrer (pratique pour tester). Ajouté à
+  un autre groupe, il en sort aussitôt.
 
 Si la fonction ne répond pas, Telegram garde les messages jusqu'à 24 h et les renvoie. Il les envoie un par un, dans
 l'ordre (une suite doit voir le message d'avant). Coût : une invocation par message (offre gratuite Supabase : 500 000
@@ -230,6 +231,28 @@ groupe, le bot répond à chaque signalement ce qu'il a compris, sans rien enreg
 défini, il reste muet dans les autres groupes (il ne les quitte pas) ; une fois ajouté au groupe de signalement : étape
 5. Ne jamais mettre un groupe de test dans `TG_CHAT_ID` : ses messages iraient sur la carte, et le bot quitterait le vrai
 groupe dès son arrivée (le workflow refuse un même groupe dans les deux secrets).
+
+**Relais des signalements de l'app** (désactivé par défaut, avec l'accord des admins du groupe). Le bot publie dans le
+groupe les signalements faits dans l'app, et seulement ceux-là :
+
+```
+🚨 Contrôle à Lausanne-Flon, ligne M2, direction Croisettes
+📱 Signalé dans l’app Vigie à 14:32
+```
+
+- **Déclenchement** : chaque signalement de l'app (`src = 'app'`) appelle la fonction `telegram` depuis la base
+  (déclencheur `vigie_relais`, extension pg_net, clé tirée du jeton du bot). La fonction pose ou retire elle-même ce
+  déclencheur selon `TG_RELAIS`. Un signalement venu de Telegram ne déclenche rien.
+- **Jamais de boucle** : le bot ne tire jamais de signalement de ses propres messages, d'un de ses messages transféré
+  ni d'une copie d'un relais (marque « app Vigie » dans le texte). Une personne qui répond à un relais (« partis »,
+  « toujours là ») donne en revanche une information nouvelle, comptée comme toute réponse.
+- **Sans spam** : un seul message par arrêt et par type en 15 minutes ; un « plus là » de l'app est publié en réponse au
+  message de cet arrêt (2 h au plus), sinon pas du tout ; rien de plus de 10 minutes. Telegram indisponible : repris au
+  signalement suivant. `vigie_private.relais` garde 2 jours le lien signalement → message, sans texte ni auteur.
+- **Activer** : GitHub → Settings → Secrets and variables → Actions → *Variables* → *New repository variable*
+  `TG_RELAIS` = `test` (publie dans le premier groupe de test, pour essayer) ou `groupe` (groupe de signalement), puis
+  Actions → **Bot Telegram** → *Run workflow*. Le run vérifie que le bot peut écrire dans le groupe (« Relais : actif »).
+  Supprimer la variable et relancer le workflow le désactive.
 
 Ensuite tout est automatique : une modification du bot, du parseur ou du réseau tl le redéploie. Journal (sans le texte
 des messages) : Supabase → Edge Functions → `telegram` → Logs.
@@ -275,8 +298,9 @@ site) et se recalcule à chaque nouveau signalement (temps réel de la table `si
 | Commande | Vérifie |
 |---|---|
 | `node core/test-core.js` | parseur de messages (72 cas, sur les 463 arrêts), confiance, sens, position estimée, vitesse apprise |
-| `node core/test-bot.mjs` | bot Telegram : signalements tirés des messages, réponses « partis », suites (« ils montent dans le 8 »), questions et hors-sujet, sens approché, deux arrêts dans un message, empreintes, autres groupes, groupe de test, messages privés |
+| `node core/test-bot.mjs` | bot Telegram : signalements tirés des messages, réponses « partis », suites (« ils montent dans le 8 »), questions et hors-sujet, sens approché, deux arrêts dans un message, empreintes, autres groupes, groupe de test, messages privés, relais des signalements de l'app (jamais relus, texte, quoi publier) |
 | `npx deno@2.9.6 run --allow-env --allow-net --allow-read --node-modules-dir=none tools/test_suites.ts` | mémoire des suites du bot sur un vrai PostgreSQL : table, lecture, mise à jour, rien au-delà de 30 min (`SUPABASE_DB_URL`, après `node tools/bot_bundle.mjs`) |
+| `npx deno@2.9.6 run --allow-env --allow-net --allow-read --node-modules-dir=none tools/test_relais.ts` | relais des signalements de l'app sur un vrai PostgreSQL : déclencheur (seulement pour l'app), publication, regroupement, « plus là » en réponse, jamais deux fois, erreurs de Telegram (après `test_schema.py`) |
 | `python3 collector/test_parser.py` | la version Python du parseur donne les mêmes résultats |
 | `python3 tools/test_network.py` | extraction du réseau sur un petit GTFS fabriqué (sens, branches, courses partielles, fusion d'arrêts) |
 | `python3 supabase/test_schema.py` | mise à jour depuis l'ancien schéma, règles d'accès, anti-spam, sens, archive anonyme, apprentissage, sur un vrai PostgreSQL |

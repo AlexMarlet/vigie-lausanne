@@ -323,5 +323,73 @@ const gotRefs = JSON.parse(execFileSync("python3", ["-c",
 for (const [v, want] of Object.entries(refs))
   assert(JSON.stringify(gotRefs[v]) === JSON.stringify(want), `TG_CHAT_ID « ${v.trim()} » → ${want.join(" ") || "?"} (obtenu : ${gotRefs[v]})`);
 
+{ // portée à part : noms propres aux tests du relais
+// ---- relais des signalements de l'app dans le groupe (TG_RELAIS) : jamais de boucle
+const BOT_ID = 7777777;
+const rb = createBot({ C, stops, lignes, chatId: String(GROUP), testIds: String(TEST), salt: "s", botId: String(BOT_ID), relais: "groupe" });
+const app = (o) => Object.assign({ id: 1, kind: "controle", sub: null, of_kind: null, stop_id: "flon", line: "M2", direction: "croisettes",
+  src: "app", at: new Date(t0 * 1000).toISOString() }, o);
+const txt = rb.relayText(app());
+assert(txt === "🚨 Contrôle à Lausanne-Flon, ligne M2, direction Croisettes\n📱 Signalé dans l’app Vigie à 11:00", "texte du relais : " + txt);
+const pt = rb.relayText(app({ kind: "perturbation", sub: "retard", stop_id: "chauderon", line: "9", direction: null }));
+assert(pt === "⚠️ Perturbation (retard) à Chauderon, ligne 9\n📱 Signalé dans l’app Vigie à 11:00", "texte d'une perturbation : " + pt);
+const G = C.buildGazetteer(stops);
+for (const s of [app(), app({ kind: "perturbation", sub: "panne", stop_id: "chauderon", line: "9", direction: null }),
+  app({ stop_id: "malley", line: "7", direction: "val-vert" }), app({ stop_id: "bessieres", line: null, direction: null })]) {
+  const p = C.parseMessage(rb.relayText(s), G);
+  assert(p.usable && p.kind === s.kind && p.stopId === s.stop_id && (p.line || null) === s.line && (p.dirStopId || null) === s.direction,
+    `relais relu tel quel par le parseur (réponses dans le groupe) : ${s.kind} à ${s.stop_id}`);
+}
+
+const relayMsg = msg(txt, { from: { id: BOT_ID, is_bot: true, first_name: "Vigie Lausanne" } });
+const self1 = await rb.handle(up(relayMsg));
+assert(self1.rows.length === 0 && self1.reply === null && /lui-même/.test(self1.log.join()), "message du bot lui-même : jamais relu");
+const fwd = await rb.handle(up(msg(txt, { forward_origin: { type: "user", sender_user: { id: BOT_ID, is_bot: true }, date: t0 } })));
+assert(fwd.rows.length === 0 && /transféré/.test(fwd.log.join()), "message du bot transféré par quelqu'un : pas relu");
+assert((await rb.handle(up(msg(txt, { forward_from: { id: BOT_ID, is_bot: true } })))).rows.length === 0, "transfert (ancien format) : pas relu");
+const copie = await rb.handle(up(msg("🚨 Contrôle à Lausanne-Flon, ligne M2\nSignalé dans l'app Vigie à 11:00")));
+assert(copie.rows.length === 0 && /copie/.test(copie.log.join()), "relais recopié à la main : pas relu");
+assert((await rb.handle(up(msg(txt, { from: { id: BOT_ID, is_bot: true } }), true))).rows.length === 0, "relais modifié : pas relu");
+const selfT = await rb.handle(inTest(txt, { from: { id: BOT_ID, is_bot: true } }));
+assert(selfT.rows.length === 0 && selfT.reply === null, "groupe de test : relais du bot ni relu ni commenté");
+const rep1 = (await rb.handle(up(msg("partis", { reply_to_message: relayMsg })))).rows;
+assert(rep1.length === 1 && rep1[0].kind === "fin" && rep1[0].of_kind === "controle" && rep1[0].stop_id === "flon" && rep1[0].src === "telegram",
+  "« partis » d'une personne en réponse à un relais : fin du contrôle à Flon (information nouvelle)");
+const rep2 = (await rb.handle(up(msg("toujours là", { reply_to_message: relayMsg })))).rows;
+assert(rep2.length === 1 && rep2[0].kind === "controle" && rep2[0].line === "M2" && rep2[0].direction === "croisettes",
+  "« toujours là » en réponse à un relais : confirmation à Flon, M2 direction Croisettes");
+assert((await rb.handle(up(msg("controle flon")))).rows.length === 1, "message d'une personne : toujours lu, relais actif");
+const pv = await rb.handle({ update_id: 1, message: { message_id: 9, date: t0, chat: { id: 5, type: "private" }, from: { id: 5, is_bot: false },
+  text: txt, forward_origin: { type: "user", sender_user: { id: BOT_ID, is_bot: true }, date: t0 } } });
+assert(pv.rows.length === 0 && pv.reply && /déjà sur la carte/.test(pv.reply.text), "relais transféré au bot en privé : déjà sur la carte");
+assert(/publie aussi les signalements faits dans l'app Vigie/.test((await rb.handle(priv0("/start"))).reply.text), "accueil : le relais est annoncé");
+assert(/Je ne poste rien dans le groupe/.test((await bot.handle(priv0("/start"))).reply.text), "accueil sans relais : « je ne poste rien »");
+
+// ---- relais : quoi publier
+const T = t0 * 1000, min = 60000;
+const apres = (m, o) => app(Object.assign({ id: 2, at: new Date(T + m * min).toISOString() }, o));
+const sent = [{ signalement: 1, stop_id: "flon", kind: "controle", message_id: 501, at: app().at, fin: false }];
+const d1 = rb.decideRelais(app(), [], T + min);
+assert(d1.action === "envoyer" && d1.text === txt, "signalement de l'app : publié");
+assert(rb.decideRelais(app({ src: "telegram" }), [], T + min).action === "ignorer", "signalement venu de Telegram : jamais republié");
+assert(rb.decideRelais(app(), [], T + 11 * min).action === "ignorer", "plus de 10 minutes après : pas publié");
+assert(rb.decideRelais(app({ stop_id: "inconnu" }), [], T + min).action === "ignorer", "arrêt inconnu : pas publié");
+assert(rb.decideRelais(apres(5), sent, T + 6 * min).action === "ignorer", "même arrêt et même type 5 min après : regroupé");
+assert(rb.decideRelais(apres(5, { stop_id: "chauderon" }), sent, T + 6 * min).action === "envoyer", "autre arrêt : publié");
+assert(rb.decideRelais(apres(5, { kind: "perturbation", sub: "retard" }), sent, T + 6 * min).action === "envoyer", "perturbation au même arrêt : publiée");
+assert(rb.decideRelais(apres(16), sent, T + 17 * min).action === "envoyer", "même arrêt 16 min après : publié");
+const fin = rb.decideRelais(apres(20, { kind: "fin", of_kind: "controle", line: null, direction: null }), sent, T + 21 * min);
+assert(fin.action === "repondre" && fin.reply_to === 501 && fin.base === 1 && fin.text === "✅ Plus de contrôle à Lausanne-Flon, d’après l’app Vigie (11:20)",
+  "« plus là » dans l'app : publié en réponse au message de Flon (" + fin.text + ")");
+assert(C.parseMessage(fin.text, G).kind === "fin" && RE_ok(fin.text), "réponse « plus là » : marquée « app Vigie », jamais relue");
+assert(rb.decideRelais(apres(20, { kind: "fin", of_kind: "controle", stop_id: "chauderon" }), sent, T + 21 * min).action === "ignorer",
+  "« plus là » sans message publié à cet arrêt : rien");
+assert(rb.decideRelais(apres(20, { kind: "fin", of_kind: "perturbation" }), sent, T + 21 * min).action === "ignorer", "fin d'une perturbation jamais publiée : rien");
+const done = [Object.assign({}, sent[0], { fin: true })];
+assert(rb.decideRelais(apres(25, { kind: "fin", of_kind: "controle" }), done, T + 26 * min).action === "ignorer", "deuxième « plus là » : rien");
+assert(rb.decideRelais(apres(10), done, T + 11 * min).action === "envoyer", "contrôle revenu après « plus là » : publié");
+function RE_ok(t) { return /app Vigie/.test(t); }
+}
+
 console.log(bad ? `bot : ${bad} échec(s), ${ok} OK` : `bot : ${ok} tests OK`);
 process.exit(bad ? 1 : 0);
