@@ -372,7 +372,7 @@ assert(/Je ne poste rien dans le groupe/.test((await bot.handle(priv0("/start"))
 // ---- relais : quoi publier
 const T = t0 * 1000, min = 60000;
 const apres = (m, o) => app(Object.assign({ id: 2, at: new Date(T + m * min).toISOString() }, o));
-const sent = [{ signalement: 1, stop_id: "flon", kind: "controle", message_id: 501, at: app().at, fin: false }];
+const sent = [{ signalement: 1, stop_id: "flon", kind: "controle", message_id: 501, at: app().at }];
 const d1 = rb.decideRelais(app(), [], T + min);
 assert(d1.action === "envoyer" && d1.text === txt, "signalement de l'app : publié");
 // lien : « Vigie Lausanne » cliquable vers l'app (entité text_link). Position en unités UTF-16 comme Telegram : 82, chaque
@@ -388,29 +388,14 @@ assert(rb.decideRelais(apres(5), sent, T + 6 * min).action === "ignorer", "même
 assert(rb.decideRelais(apres(5, { stop_id: "chauderon" }), sent, T + 6 * min).action === "envoyer", "autre arrêt : publié");
 assert(rb.decideRelais(apres(5, { kind: "perturbation", sub: "retard" }), sent, T + 6 * min).action === "envoyer", "perturbation au même arrêt : publiée");
 assert(rb.decideRelais(apres(16), sent, T + 17 * min).action === "envoyer", "même arrêt 16 min après : publié");
-// « plus là » dans l'app : jamais publié ; les messages de cet arrêt pour ce type sont retirés du groupe
-const fin = rb.decideRelais(apres(20, { kind: "fin", of_kind: "controle", line: null, direction: null }), sent, T + 21 * min);
-assert(fin.action === "retirer" && JSON.stringify(fin.messages) === "[501]" && JSON.stringify(fin.bases) === "[1]" && !fin.text,
-  "« plus là » dans l'app : rien de publié, le message de Flon est retiré du groupe " + JSON.stringify(fin));
-const plusieurs = sent.concat([
-  { signalement: 3, stop_id: "flon", kind: "controle", message_id: 502, at: new Date(T + 16 * min).toISOString(), fin: false },
-  { signalement: 4, stop_id: "flon", kind: "perturbation", message_id: 503, at: new Date(T + 17 * min).toISOString(), fin: false },
-  { signalement: 5, stop_id: "chauderon", kind: "controle", message_id: 504, at: new Date(T + 18 * min).toISOString(), fin: false },
-  { signalement: 6, stop_id: "flon", kind: "controle", message_id: 505, at: new Date(T - 180 * min).toISOString(), fin: false }]);
-const fin2 = rb.decideRelais(apres(30, { kind: "fin", of_kind: "controle" }), plusieurs, T + 31 * min);
-assert(fin2.action === "retirer" && JSON.stringify(fin2.messages) === "[501,502]" && JSON.stringify(fin2.bases) === "[1,3]",
-  "« plus là » : tous les contrôles de Flon encore sur la carte, ni la perturbation, ni Chauderon, ni celui d'il y a 3 h (" +
-  JSON.stringify(fin2.messages) + ")");
-const finPert = rb.decideRelais(app({ id: 7, kind: "fin", of_kind: "perturbation", at: new Date(T + 200 * min).toISOString() }), plusieurs, T + 201 * min);
-assert(finPert.action === "retirer" && JSON.stringify(finPert.messages) === "[503]",
-  "perturbation terminée 3 h 20 après : son message est retiré (4 h sur la carte) " + JSON.stringify(finPert));
-assert(rb.decideRelais(apres(20, { kind: "fin", of_kind: "controle", stop_id: "chauderon" }), sent, T + 21 * min).action === "ignorer",
-  "« plus là » sans message publié à cet arrêt : rien");
-assert(rb.decideRelais(apres(20, { kind: "fin", of_kind: "perturbation" }), sent, T + 21 * min).action === "ignorer", "fin d'une perturbation jamais publiée : rien");
-const done = [Object.assign({}, sent[0], { fin: true })];
-assert(rb.decideRelais(apres(25, { kind: "fin", of_kind: "controle" }), done, T + 26 * min).action === "ignorer", "deuxième « plus là » : rien (déjà retiré)");
-assert(rb.decideRelais(apres(10), done, T + 11 * min).action === "envoyer", "contrôle revenu après le « plus là » : publié de nouveau");
-function RE_ok(t) { return /app Vigie/.test(t); }
+// « plus là » dans l'app : rien dans le groupe, ni message ni suppression
+for (const [label, f] of [["contrôle à Flon (publié)", apres(20, { kind: "fin", of_kind: "controle", line: null, direction: null })],
+  ["perturbation", apres(20, { kind: "fin", of_kind: "perturbation" })], ["arrêt sans message", apres(20, { kind: "fin", stop_id: "chauderon" })]]) {
+  const d = rb.decideRelais(f, sent, T + 21 * min);
+  assert(d.action === "ignorer" && !d.text && !d.messages && /plus là/.test(d.raison), "« plus là » (" + label + ") : rien dans le groupe " + JSON.stringify(d));
+}
+assert(rb.decideRelais(apres(10), sent, T + 11 * min).action === "ignorer",
+  "nouveau contrôle à Flon 10 min après (même après un « plus là ») : le message déjà publié suffit");
 }
 
 console.log(bad ? `bot : ${bad} échec(s), ${ok} OK` : `bot : ${ok} tests OK`);

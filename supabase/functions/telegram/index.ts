@@ -7,9 +7,10 @@
 //
 // Relais des signalements de l'app (TG_RELAIS) : chaque signalement fait dans l'app (src = 'app') déclenche, dans la
 // base, un appel à cette fonction (déclencheur vigie_relais, extension pg_net), signé d'une clé tirée du jeton du bot.
-// La fonction publie alors les signalements de l'app pas encore traités (10 minutes au plus) dans le groupe de
-// signalement (« groupe ») ou dans le premier groupe de test (« test ») ; bot.mjs décide quoi publier. Les signalements
-// venus de Telegram ne déclenchent rien : pas de boucle. Table vigie_private.relais : ce que chaque signalement de
+// La fonction publie alors les contrôles et perturbations de l'app pas encore traités (10 minutes au plus) dans le
+// groupe de signalement (« groupe ») ou dans le premier groupe de test (« test ») ; bot.mjs décide quoi publier. Un
+// « plus là » ne fait rien dans le groupe (ni message, ni suppression). Les signalements venus de Telegram ne
+// déclenchent rien : pas de boucle. Table vigie_private.relais : ce que chaque signalement de
 // l'app est devenu (message publié, ou raison), gardée 2 jours. Déclencheur posé, ou retiré sans TG_RELAIS, au premier
 // appel après chaque démarrage.
 //
@@ -108,12 +109,12 @@ export const RELAIS_SQL = {
        signalement bigint primary key,            -- signalement de l'app (public.signalements.id)
        at          timestamptz not null,          -- heure du signalement
        stop_id     text not null,
-       kind        text not null,                 -- controle ou perturbation (pour une fin : ce qui est terminé)
-       etat        text not null,                 -- en_cours, envoye, retire (« plus là » traité), ignore, erreur
+       kind        text not null,                 -- controle ou perturbation
+       etat        text not null,                 -- en_cours, envoye, ignore, erreur
        raison      text,
        chat        text,
        message_id  bigint,                        -- message publié dans le groupe
-       fin         boolean not null default false -- message retiré du groupe après un « plus là » dans l'app
+       fin         boolean not null default false -- plus utilisé (un « plus là » ne touche plus au groupe)
      )`,
     "create index if not exists relais_at on vigie_private.relais (at)",
     `create table if not exists vigie_private.relais_config (
@@ -194,9 +195,9 @@ const telegram: Envoi = async (method, params) => {
   }
 };
 
-// Publie les contrôles et perturbations de l'app en attente (10 minutes au plus, 10 par appel) ; un « plus là » retire
-// du groupe les messages de cet arrêt. Chacun est d'abord réservé dans vigie_private.relais : deux appels qui se
-// croisent ne le traitent jamais deux fois. Renvoie le journal, sans texte.
+// Publie les contrôles et perturbations de l'app en attente (10 minutes au plus, 10 par appel) ; les « plus là » ne
+// sont même pas lus (rien dans le groupe). Chacun est d'abord réservé dans vigie_private.relais : deux appels qui se
+// croisent ne le publient jamais deux fois. Renvoie le journal, sans texte.
 export async function relayer(envoyer: Envoi = telegram, cible: string = CIBLE): Promise<string[]> {
   const bot = await botP;
   if (!bot || !cible || !DB) return ["relais désactivé"];
@@ -204,18 +205,19 @@ export async function relayer(envoyer: Envoi = telegram, cible: string = CIBLE):
   await avecBase(async (s) => {
     await s`delete from vigie_private.relais where at < now() - interval '2 days'`;
     const attente = await s`select id, kind, sub, of_kind, stop_id, line, direction, src, at from public.signalements g
-      where src = 'app' and at > now() - interval '10 minutes'
+      where src = 'app' and kind in ('controle', 'perturbation') and at > now() - interval '10 minutes'
         and not exists (select 1 from vigie_private.relais r where r.signalement = g.id)
       order by at, id limit 10`;
+    // messages publiés dans le groupe cible, pour n'en publier qu'un par arrêt et par type en 15 minutes
     // deno-lint-ignore no-explicit-any
-    const sent = (await s`select signalement, stop_id, kind, message_id, at, fin from vigie_private.relais
+    const sent = (await s`select signalement, stop_id, kind, message_id, at from vigie_private.relais
       where etat = 'envoye' and message_id is not null and chat = ${String(cible)}
-        and at > now() - interval '5 hours'`).map((m: any) =>
+        and at > now() - interval '1 hour'`).map((m: any) =>
       ({ signalement: Number(m.signalement), stop_id: m.stop_id, kind: m.kind, message_id: Number(m.message_id),
-        at: new Date(m.at).toISOString(), fin: m.fin }));
+        at: new Date(m.at).toISOString() }));
     for (const g of attente) {
       const r = { ...g, id: Number(g.id), at: new Date(g.at).toISOString() };
-      const kind = r.kind === "fin" ? (r.of_kind === "perturbation" ? "perturbation" : "controle") : r.kind;
+      const kind = r.kind;
       const pris = await s`insert into vigie_private.relais (signalement, at, stop_id, kind, etat)
         values (${r.id}, ${r.at}, ${r.stop_id}, ${kind}, 'en_cours') on conflict do nothing returning signalement`;
       if (!pris.length) continue;                                  // un autre appel s'en occupe
@@ -225,11 +227,9 @@ export async function relayer(envoyer: Envoi = telegram, cible: string = CIBLE):
         log.push(`${r.id} ${kind} · ${r.stop_id} : pas publié (${d.raison})`);
         continue;
       }
-      const params: Record<string, unknown> = d.action === "retirer"
-        ? { chat_id: cible, message_ids: d.messages }      // messages déjà effacés à la main : ignorés par Telegram
-        : { chat_id: cible, text: d.text, link_preview_options: { is_disabled: true } };
+      const params: Record<string, unknown> = { chat_id: cible, text: d.text, link_preview_options: { is_disabled: true } };
       if (d.entities?.length) params.entities = d.entities;   // « Vigie Lausanne » en lien vers l'app
-      const res = await envoyer(d.action === "retirer" ? "deleteMessages" : "sendMessage", params);
+      const res = await envoyer("sendMessage", params);
       if (!res?.ok) {
         const code = Number(res?.error_code) || 0;
         if (!code || code === 429 || code >= 500) {                // passager : repris au prochain signalement de l'app
@@ -242,16 +242,9 @@ export async function relayer(envoyer: Envoi = telegram, cible: string = CIBLE):
         log.push(`${r.id} : refusé par Telegram (${why})`);
         continue;
       }
-      if (d.action === "retirer") {
-        await s`update vigie_private.relais set etat = 'retire', chat = ${String(cible)} where signalement = ${r.id}`;
-        await s`update vigie_private.relais set fin = true where signalement in ${s(d.bases)}`;
-        for (const m of sent) if (d.bases.includes(m.signalement)) m.fin = true;
-        log.push(`${r.id} fin · ${r.stop_id} : ${d.messages.length} message(s) retiré(s) du groupe`);
-        continue;
-      }
       const mid = Number(res.result?.message_id) || null;
       await s`update vigie_private.relais set etat = 'envoye', chat = ${String(cible)}, message_id = ${mid} where signalement = ${r.id}`;
-      sent.push({ signalement: r.id, stop_id: r.stop_id, kind, message_id: mid ?? 0, at: r.at, fin: false });
+      sent.push({ signalement: r.id, stop_id: r.stop_id, kind, message_id: mid ?? 0, at: r.at });
       log.push(`${r.id} ${kind} · ${r.stop_id} : publié`);
     }
   });

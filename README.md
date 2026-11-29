@@ -246,8 +246,7 @@ groupe les contrôles et perturbations signalés dans l'app, et seulement ceux-l
 affiche celle du message, publié quelques secondes après le signalement. Elle n'est écrite (« à 14:32 », « (signalé à
 14:32) ») que si la publication a plus de 2 minutes de retard.
 
-Un « plus là » dans l'app n'est jamais publié : il **retire du groupe** les messages de cet arrêt pour ce type (contrôle ou
-perturbation), tant que la carte les affiche encore (2 h pour un contrôle, 4 h pour une perturbation).
+Un « plus là » dans l'app **ne fait rien dans le groupe** : ni message, ni suppression. Il compte seulement sur la carte.
 
 - **Déclenchement** : chaque signalement de l'app (`src = 'app'`) appelle la fonction `telegram` depuis la base
   (déclencheur `vigie_relais`, extension pg_net, clé tirée du jeton du bot). La fonction pose ou retire elle-même ce
@@ -255,8 +254,7 @@ perturbation), tant que la carte les affiche encore (2 h pour un contrôle, 4 h 
 - **Jamais de boucle** : le bot ne tire jamais de signalement de ses propres messages, d'un de ses messages transféré
   ni d'une copie d'un relais (marque « app Vigie » dans le texte). Une personne qui répond à un relais (« partis »,
   « toujours là ») donne en revanche une information nouvelle, comptée comme toute réponse.
-- **Sans spam** : un seul message par arrêt et par type en 15 minutes (sauf s'il a été retiré entre-temps) ; rien de
-  plus de 10 minutes. Telegram indisponible : repris au signalement suivant. `vigie_private.relais` garde 2 jours le lien
+- **Sans spam** : un seul message par arrêt et par type en 15 minutes ; rien de plus de 10 minutes. Telegram indisponible : repris au signalement suivant. `vigie_private.relais` garde 2 jours le lien
   signalement → message, sans texte ni auteur.
 - **Activer** : GitHub → Settings → Secrets and variables → Actions → *Variables* → *New repository variable*
   `TG_RELAIS` = `test` (publie dans le premier groupe de test, pour essayer) ou `groupe` (groupe de signalement), puis
@@ -309,7 +307,7 @@ site) et se recalcule à chaque nouveau signalement (temps réel de la table `si
 | `node core/test-core.js` | parseur de messages (78 cas, sur les 463 arrêts), confiance, sens, position estimée, vitesse apprise |
 | `node core/test-bot.mjs` | bot Telegram : signalements tirés des messages, réponses « partis », suites (« ils montent dans le 8 »), questions et hors-sujet, sens approché, deux arrêts dans un message, empreintes, autres groupes, groupe de test, messages privés, relais des signalements de l'app (jamais relus, texte, quoi publier) |
 | `npx deno@2.9.6 run --allow-env --allow-net --allow-read --node-modules-dir=none tools/test_suites.ts` | mémoire des suites du bot sur un vrai PostgreSQL : table, lecture, mise à jour, rien au-delà de 30 min (`SUPABASE_DB_URL`, après `node tools/bot_bundle.mjs`) |
-| `npx deno@2.9.6 run --allow-env --allow-net --allow-read --node-modules-dir=none tools/test_relais.ts` | relais des signalements de l'app sur un vrai PostgreSQL : déclencheur (seulement pour l'app), publication, regroupement, « plus là » (message retiré), jamais deux fois, erreurs de Telegram (après `test_schema.py`) |
+| `npx deno@2.9.6 run --allow-env --allow-net --allow-read --node-modules-dir=none tools/test_relais.ts` | relais des signalements de l'app sur un vrai PostgreSQL : déclencheur (seulement pour l'app), publication, regroupement, « plus là » (rien dans le groupe), jamais deux fois, erreurs de Telegram (après `test_schema.py`) |
 | `python3 collector/test_parser.py` | la version Python du parseur donne les mêmes résultats |
 | `python3 tools/test_network.py` | extraction du réseau sur un petit GTFS fabriqué (sens, branches, courses partielles, fusion d'arrêts) |
 | `python3 supabase/test_schema.py` | mise à jour depuis l'ancien schéma, règles d'accès, anti-spam, sens, archive anonyme, apprentissage, sur un vrai PostgreSQL |
