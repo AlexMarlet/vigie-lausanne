@@ -99,6 +99,7 @@ const HM = new Intl.DateTimeFormat("fr-CH", { timeZone: "Europe/Zurich", hour: "
 const RELAIS_FRAIS = 10 * 60000;      // un signalement de l'app plus ancien n'est plus publié (déclencheur en panne…)
 const RELAIS_FENETRE = 15 * 60000;    // un seul message par arrêt et par type dans ce délai
 const RELAIS_FIN = 2 * 3600000;       // « plus là » publié en réponse au message de l'arrêt, s'il a moins de 2 h
+const RELAIS_RETARD = 2 * 60000;      // publié plus tard (Telegram indisponible…) : le message donne l'heure du signalement
 
 export function createBot({ C, stops, lignes, chatId, testIds, salt, site, botId, relais }) {
   const gaz = C.buildGazetteer(stops);
@@ -372,16 +373,19 @@ export function createBot({ C, stops, lignes, chatId, testIds, salt, site, botId
     return what + " à " + where(p.stopId, w) + (more || []).map((m) => " ; aussi à " + where(m.id, m.way)).join("");
   }
   // Texte publié dans le groupe pour un signalement de l'app : lisible, relu correctement par le parseur quand quelqu'un
-  // y répond (« partis » → fin à cet arrêt), et marqué « app Vigie » pour que le bot ne le reprenne jamais.
-  function relayText(s) {
-    const when = HM.format(new Date(s.at));
+  // y répond (« partis » → fin à cet arrêt), et marqué « app Vigie » pour que le bot ne le reprenne jamais. Sans heure :
+  // Telegram affiche celle du message, publié quelques secondes après le signalement ; elle n'est écrite que si la
+  // publication a plus de 2 minutes de retard (now, en ms ; absent : pas d'heure).
+  function relayText(s, now) {
+    const at = Date.parse(s.at);
+    const late = now - at > RELAIS_RETARD ? HM.format(new Date(at)) : "";
     if (s.kind === "fin") {
       return (s.of_kind === "perturbation" ? "✅ Perturbation terminée à " : "✅ Plus de contrôle à ") + name(s.stop_id) +
-        ", d’après l’app Vigie (" + when + ")";
+        ", d’après l’app Vigie" + (late ? " (signalé à " + late + ")" : "");
     }
     const d = describe({ kind: s.kind, sub: s.sub, stopId: s.stop_id }, { line: s.line || null, dir: s.direction || null });
     return (s.kind === "controle" ? "🚨 " : "⚠️ ") + d.charAt(0).toUpperCase() + d.slice(1) +
-      "\n📱 Signalé dans l’app Vigie à " + when;
+      "\n📱 Signalé dans l’app Vigie" + (late ? " à " + late : "");
   }
 
   // Faut-il publier ce signalement ? s : { kind, sub, of_kind, stop_id, line, direction, src, at } ; sent : messages
@@ -398,14 +402,14 @@ export function createBot({ C, stops, lignes, chatId, testIds, salt, site, botId
       const base = sent.filter((m) => m.stop_id === s.stop_id && m.kind === of && m.message_id && !m.fin &&
         Date.parse(m.at) <= at && at - Date.parse(m.at) <= RELAIS_FIN).sort((a, b) => Date.parse(b.at) - Date.parse(a.at))[0];
       if (!base) return { action: "ignorer", raison: "aucun message publié à cet arrêt" };
-      return { action: "repondre", reply_to: base.message_id, base: base.signalement, text: relayText(s) };
+      return { action: "repondre", reply_to: base.message_id, base: base.signalement, text: relayText(s, now) };
     }
     if (s.kind !== "controle" && s.kind !== "perturbation") return { action: "ignorer", raison: "type inconnu" };
     // un seul message par arrêt et par type en 15 minutes, sauf si ce message a déjà reçu sa fin (ils sont revenus)
     if (sent.some((m) => m.stop_id === s.stop_id && m.kind === s.kind && !m.fin && Math.abs(at - Date.parse(m.at)) <= RELAIS_FENETRE)) {
       return { action: "ignorer", raison: "déjà publié à cet arrêt il y a moins de 15 minutes" };
     }
-    return { action: "envoyer", text: relayText(s) };
+    return { action: "envoyer", text: relayText(s, now) };
   }
 
   const SUITE = {

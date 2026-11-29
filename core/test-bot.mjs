@@ -330,9 +330,13 @@ const rb = createBot({ C, stops, lignes, chatId: String(GROUP), testIds: String(
 const app = (o) => Object.assign({ id: 1, kind: "controle", sub: null, of_kind: null, stop_id: "flon", line: "M2", direction: "croisettes",
   src: "app", at: new Date(t0 * 1000).toISOString() }, o);
 const txt = rb.relayText(app());
-assert(txt === "🚨 Contrôle à Lausanne-Flon, ligne M2, direction Croisettes\n📱 Signalé dans l’app Vigie à 11:00", "texte du relais : " + txt);
+assert(txt === "🚨 Contrôle à Lausanne-Flon, ligne M2, direction Croisettes\n📱 Signalé dans l’app Vigie", "texte du relais, sans heure : " + txt);
 const pt = rb.relayText(app({ kind: "perturbation", sub: "retard", stop_id: "chauderon", line: "9", direction: null }));
-assert(pt === "⚠️ Perturbation (retard) à Chauderon, ligne 9\n📱 Signalé dans l’app Vigie à 11:00", "texte d'une perturbation : " + pt);
+assert(pt === "⚠️ Perturbation (retard) à Chauderon, ligne 9\n📱 Signalé dans l’app Vigie", "texte d'une perturbation : " + pt);
+assert(rb.relayText(app(), t0 * 1000 + 90000) === txt, "publié 1 min 30 après : toujours sans heure (Telegram affiche la sienne)");
+const tard = rb.relayText(app(), t0 * 1000 + 5 * 60000);
+assert(tard === "🚨 Contrôle à Lausanne-Flon, ligne M2, direction Croisettes\n📱 Signalé dans l’app Vigie à 11:00",
+  "publié 5 min après (Telegram indisponible) : l'heure du signalement est écrite (" + tard + ")");
 const G = C.buildGazetteer(stops);
 for (const s of [app(), app({ kind: "perturbation", sub: "panne", stop_id: "chauderon", line: "9", direction: null }),
   app({ stop_id: "malley", line: "7", direction: "val-vert" }), app({ stop_id: "bessieres", line: null, direction: null })]) {
@@ -379,8 +383,12 @@ assert(rb.decideRelais(apres(5, { stop_id: "chauderon" }), sent, T + 6 * min).ac
 assert(rb.decideRelais(apres(5, { kind: "perturbation", sub: "retard" }), sent, T + 6 * min).action === "envoyer", "perturbation au même arrêt : publiée");
 assert(rb.decideRelais(apres(16), sent, T + 17 * min).action === "envoyer", "même arrêt 16 min après : publié");
 const fin = rb.decideRelais(apres(20, { kind: "fin", of_kind: "controle", line: null, direction: null }), sent, T + 21 * min);
-assert(fin.action === "repondre" && fin.reply_to === 501 && fin.base === 1 && fin.text === "✅ Plus de contrôle à Lausanne-Flon, d’après l’app Vigie (11:20)",
-  "« plus là » dans l'app : publié en réponse au message de Flon (" + fin.text + ")");
+assert(fin.action === "repondre" && fin.reply_to === 501 && fin.base === 1 && fin.text === "✅ Plus de contrôle à Lausanne-Flon, d’après l’app Vigie",
+  "« plus là » dans l'app : publié en réponse au message de Flon, sans heure (" + fin.text + ")");
+const finTard = rb.decideRelais(apres(20, { kind: "fin", of_kind: "controle", line: null, direction: null }), sent, T + 25 * min);
+assert(finTard.action === "repondre" && finTard.text === "✅ Plus de contrôle à Lausanne-Flon, d’après l’app Vigie (signalé à 11:20)",
+  "« plus là » publié 5 min après : avec l'heure du signalement (" + finTard.text + ")");
+assert(C.parseMessage(finTard.text, G).kind === "fin" && RE_ok(finTard.text), "« plus là » en retard : relu comme une fin, marqué « app Vigie »");
 assert(C.parseMessage(fin.text, G).kind === "fin" && RE_ok(fin.text), "réponse « plus là » : marquée « app Vigie », jamais relue");
 assert(rb.decideRelais(apres(20, { kind: "fin", of_kind: "controle", stop_id: "chauderon" }), sent, T + 21 * min).action === "ignorer",
   "« plus là » sans message publié à cet arrêt : rien");
