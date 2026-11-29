@@ -330,12 +330,12 @@ const rb = createBot({ C, stops, lignes, chatId: String(GROUP), testIds: String(
 const app = (o) => Object.assign({ id: 1, kind: "controle", sub: null, of_kind: null, stop_id: "flon", line: "M2", direction: "croisettes",
   src: "app", at: new Date(t0 * 1000).toISOString() }, o);
 const txt = rb.relayText(app());
-assert(txt === "🚨 Contrôle à Lausanne-Flon, ligne M2, direction Croisettes\n📱 Signalé dans l’app Vigie", "texte du relais, sans heure : " + txt);
+assert(txt === "🚨 Contrôle à Lausanne-Flon, ligne M2, direction Croisettes\n📱 Signalé dans l’app Vigie Lausanne", "texte du relais, nom complet, sans heure : " + txt);
 const pt = rb.relayText(app({ kind: "perturbation", sub: "retard", stop_id: "chauderon", line: "9", direction: null }));
-assert(pt === "⚠️ Perturbation (retard) à Chauderon, ligne 9\n📱 Signalé dans l’app Vigie", "texte d'une perturbation : " + pt);
+assert(pt === "⚠️ Perturbation (retard) à Chauderon, ligne 9\n📱 Signalé dans l’app Vigie Lausanne", "texte d'une perturbation : " + pt);
 assert(rb.relayText(app(), t0 * 1000 + 90000) === txt, "publié 1 min 30 après : toujours sans heure (Telegram affiche la sienne)");
 const tard = rb.relayText(app(), t0 * 1000 + 5 * 60000);
-assert(tard === "🚨 Contrôle à Lausanne-Flon, ligne M2, direction Croisettes\n📱 Signalé dans l’app Vigie à 11:00",
+assert(tard === "🚨 Contrôle à Lausanne-Flon, ligne M2, direction Croisettes\n📱 Signalé dans l’app Vigie Lausanne à 11:00",
   "publié 5 min après (Telegram indisponible) : l'heure du signalement est écrite (" + tard + ")");
 const G = C.buildGazetteer(stops);
 for (const s of [app(), app({ kind: "perturbation", sub: "panne", stop_id: "chauderon", line: "9", direction: null }),
@@ -375,6 +375,12 @@ const apres = (m, o) => app(Object.assign({ id: 2, at: new Date(T + m * min).toI
 const sent = [{ signalement: 1, stop_id: "flon", kind: "controle", message_id: 501, at: app().at, fin: false }];
 const d1 = rb.decideRelais(app(), [], T + min);
 assert(d1.action === "envoyer" && d1.text === txt, "signalement de l'app : publié");
+// lien : « Vigie Lausanne » cliquable vers l'app (entité text_link). Position en unités UTF-16 comme Telegram : 82, chaque
+// emoji (🚨, 📱) compte pour 2 (80 en caractères)
+const lien = (d) => d.entities.length === 1 && d.entities[0].type === "text_link" && d.entities[0].url === "https://vigie-lausanne.ch" &&
+  d.entities[0].length === 14 && d.text.slice(d.entities[0].offset, d.entities[0].offset + 14) === "Vigie Lausanne" &&
+  d.entities[0].offset + 14 === d.text.length;
+assert(lien(d1) && d1.entities[0].offset === 82, "relais : « Vigie Lausanne » en lien vers l'app " + JSON.stringify(d1.entities));
 assert(rb.decideRelais(app({ src: "telegram" }), [], T + min).action === "ignorer", "signalement venu de Telegram : jamais republié");
 assert(rb.decideRelais(app(), [], T + 11 * min).action === "ignorer", "plus de 10 minutes après : pas publié");
 assert(rb.decideRelais(app({ stop_id: "inconnu" }), [], T + min).action === "ignorer", "arrêt inconnu : pas publié");
@@ -383,12 +389,15 @@ assert(rb.decideRelais(apres(5, { stop_id: "chauderon" }), sent, T + 6 * min).ac
 assert(rb.decideRelais(apres(5, { kind: "perturbation", sub: "retard" }), sent, T + 6 * min).action === "envoyer", "perturbation au même arrêt : publiée");
 assert(rb.decideRelais(apres(16), sent, T + 17 * min).action === "envoyer", "même arrêt 16 min après : publié");
 const fin = rb.decideRelais(apres(20, { kind: "fin", of_kind: "controle", line: null, direction: null }), sent, T + 21 * min);
-assert(fin.action === "repondre" && fin.reply_to === 501 && fin.base === 1 && fin.text === "✅ Plus de contrôle à Lausanne-Flon, d’après l’app Vigie",
+assert(fin.action === "repondre" && fin.reply_to === 501 && fin.base === 1 && fin.text === "✅ Plus de contrôle à Lausanne-Flon, d’après l’app Vigie Lausanne",
   "« plus là » dans l'app : publié en réponse au message de Flon, sans heure (" + fin.text + ")");
 const finTard = rb.decideRelais(apres(20, { kind: "fin", of_kind: "controle", line: null, direction: null }), sent, T + 25 * min);
-assert(finTard.action === "repondre" && finTard.text === "✅ Plus de contrôle à Lausanne-Flon, d’après l’app Vigie (signalé à 11:20)",
+assert(finTard.action === "repondre" && finTard.text === "✅ Plus de contrôle à Lausanne-Flon, d’après l’app Vigie Lausanne (signalé à 11:20)",
   "« plus là » publié 5 min après : avec l'heure du signalement (" + finTard.text + ")");
 assert(C.parseMessage(finTard.text, G).kind === "fin" && RE_ok(finTard.text), "« plus là » en retard : relu comme une fin, marqué « app Vigie »");
+assert(lien(fin), "« plus là » : « Vigie Lausanne » en lien vers l'app " + JSON.stringify(fin.entities));
+const finLien = finTard.entities[0];
+assert(finTard.text.slice(finLien.offset, finLien.offset + finLien.length) === "Vigie Lausanne", "« plus là » en retard : lien sur le nom, pas sur l'heure");
 assert(C.parseMessage(fin.text, G).kind === "fin" && RE_ok(fin.text), "réponse « plus là » : marquée « app Vigie », jamais relue");
 assert(rb.decideRelais(apres(20, { kind: "fin", of_kind: "controle", stop_id: "chauderon" }), sent, T + 21 * min).action === "ignorer",
   "« plus là » sans message publié à cet arrêt : rien");

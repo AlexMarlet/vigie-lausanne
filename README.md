@@ -237,11 +237,12 @@ groupe les signalements faits dans l'app, et seulement ceux-là :
 
 ```
 🚨 Contrôle à Lausanne-Flon, ligne M2, direction Croisettes
-📱 Signalé dans l’app Vigie
+📱 Signalé dans l’app Vigie Lausanne
 ```
 
-Pas d'heure dans le texte : Telegram affiche celle du message, publié quelques secondes après le signalement. Elle n'est
-écrite (« à 14:32 », « (signalé à 14:32) ») que si la publication a plus de 2 minutes de retard.
+« Vigie Lausanne » y est un lien vers l'app (sans aperçu du site sous le message). Pas d'heure dans le texte : Telegram
+affiche celle du message, publié quelques secondes après le signalement. Elle n'est écrite (« à 14:32 », « (signalé à
+14:32) ») que si la publication a plus de 2 minutes de retard.
 
 - **Déclenchement** : chaque signalement de l'app (`src = 'app'`) appelle la fonction `telegram` depuis la base
   (déclencheur `vigie_relais`, extension pg_net, clé tirée du jeton du bot). La fonction pose ou retire elle-même ce

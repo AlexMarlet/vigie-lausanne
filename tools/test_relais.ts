@@ -75,6 +75,9 @@ const log1 = await mod.relayer(telegram, "-100777");
 check(envois.length === 1 && envois[0].method === "sendMessage" && envois[0].chat_id === "-100777" &&
   envois[0].text.startsWith("🚨 Contrôle à Lausanne-Flon, ligne M2, direction Croisettes") && /app Vigie/.test(envois[0].text),
   "signalement de l'app publié dans le groupe : " + JSON.stringify(envois[0]?.text));
+check(envois[0].entities?.length === 1 && envois[0].entities[0].type === "text_link" && envois[0].entities[0].url === "https://vigie-lausanne.ch" &&
+  envois[0].text.slice(envois[0].entities[0].offset, envois[0].entities[0].offset + envois[0].entities[0].length) === "Vigie Lausanne" &&
+  envois[0].link_preview_options?.is_disabled === true, "« Vigie Lausanne » en lien vers l'app, sans aperçu : " + JSON.stringify(envois[0]?.entities));
 check(!envois.some((e) => /Riponne/.test(e.text)), "signalement venu de Telegram : jamais publié");
 check(log1.every((l) => !/Lausanne-Flon|Contrôle/.test(l)), "journal sans le texte du message");
 const r1 = await admin`select etat, message_id, chat, kind, stop_id from vigie_private.relais where signalement = ${id1}`;
@@ -94,6 +97,7 @@ const id3 = await signaler("fin", "flon", { of: "controle" });
 await mod.relayer(telegram, "-100777");
 check(envois.length === 2 && envois[1].reply_parameters?.message_id === 1001 && envois[1].text.startsWith("✅ Plus de contrôle à Lausanne-Flon"),
   "« plus là » : publié en réponse au message de Flon");
+check(envois[1].entities?.[0]?.type === "text_link", "« plus là » : nom de l'app en lien aussi");
 const base = await admin`select fin from vigie_private.relais where signalement = ${id1}`;
 const r3 = await admin`select etat from vigie_private.relais where signalement = ${id3}`;
 check(base[0].fin === true && r3[0].etat === "repondu", "message de Flon marqué « fin publiée »");

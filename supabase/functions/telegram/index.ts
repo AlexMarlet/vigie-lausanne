@@ -224,6 +224,7 @@ export async function relayer(envoyer: Envoi = telegram, cible: string = CIBLE):
         continue;
       }
       const params: Record<string, unknown> = { chat_id: cible, text: d.text, link_preview_options: { is_disabled: true } };
+      if (d.entities?.length) params.entities = d.entities;   // « Vigie Lausanne » en lien vers l'app
       if (d.action === "repondre") params.reply_parameters = { message_id: d.reply_to, allow_sending_without_reply: true };
       const res = await envoyer("sendMessage", params);
       if (!res?.ok) {

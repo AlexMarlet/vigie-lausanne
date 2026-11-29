@@ -93,8 +93,10 @@ const FRESH = 15 * 60000;   // une suite : 15 minutes au plus après le message 
 const isGroup = (c) => c && (c.type === "group" || c.type === "supergroup");
 // message de test qui ressemble à un signalement sans arrêt reconnu : le bot le dit (sinon il reste muet)
 const RE_ATTEMPT = /\b(contr\w*|agents?|panne\w*|retard\w*|devi\w*|accident\w*|partis?|bloque\w*|perturb\w*|bonde\w*)\b/;
-// marque des relais (texte normalisé) : « Signalé dans l'app Vigie », « d'après l'app Vigie »
+// marque des relais (texte normalisé) : « Signalé dans l'app Vigie Lausanne », « d'après l'app Vigie Lausanne » (et les
+// premiers relais, sans « Lausanne »)
 const RE_RELAIS = /\bapp vigie\b/;
+const NOM = "Vigie Lausanne";         // nom de l'app dans les messages du bot ; dans les relais, lien vers le site
 const HM = new Intl.DateTimeFormat("fr-CH", { timeZone: "Europe/Zurich", hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
 const RELAIS_FRAIS = 10 * 60000;      // un signalement de l'app plus ancien n'est plus publié (déclencheur en panne…)
 const RELAIS_FENETRE = 15 * 60000;    // un seul message par arrêt et par type dans ce délai
@@ -381,17 +383,24 @@ export function createBot({ C, stops, lignes, chatId, testIds, salt, site, botId
     const late = now - at > RELAIS_RETARD ? HM.format(new Date(at)) : "";
     if (s.kind === "fin") {
       return (s.of_kind === "perturbation" ? "✅ Perturbation terminée à " : "✅ Plus de contrôle à ") + name(s.stop_id) +
-        ", d’après l’app Vigie" + (late ? " (signalé à " + late + ")" : "");
+        ", d’après l’app " + NOM + (late ? " (signalé à " + late + ")" : "");
     }
     const d = describe({ kind: s.kind, sub: s.sub, stopId: s.stop_id }, { line: s.line || null, dir: s.direction || null });
     return (s.kind === "controle" ? "🚨 " : "⚠️ ") + d.charAt(0).toUpperCase() + d.slice(1) +
-      "\n📱 Signalé dans l’app Vigie" + (late ? " à " + late : "");
+      "\n📱 Signalé dans l’app " + NOM + (late ? " à " + late : "");
+  }
+  // Message à publier : le texte, avec le nom de l'app en lien vers le site (entité Telegram text_link ; position et
+  // longueur en unités UTF-16, comme les index des chaînes JavaScript ; aperçu du lien désactivé à l'envoi)
+  function relay(s, now, decision) {
+    const text = relayText(s, now);
+    const i = text.lastIndexOf(NOM);
+    return Object.assign(decision, { text, entities: i < 0 ? [] : [{ type: "text_link", offset: i, length: NOM.length, url: SITE }] });
   }
 
   // Faut-il publier ce signalement ? s : { kind, sub, of_kind, stop_id, line, direction, src, at } ; sent : messages
   // déjà publiés pour des signalements de l'app [{ signalement, stop_id, kind, message_id, at, fin }] ; now en ms.
   // → { action: "envoyer" } | { action: "repondre", reply_to, base } (fin, en réponse au message de l'arrêt) |
-  //   { action: "ignorer", raison }, avec text pour les deux premières.
+  //   { action: "ignorer", raison }, avec text et entities (nom de l'app en lien) pour les deux premières.
   function decideRelais(s, sent, now) {
     const at = Date.parse(s.at);
     if (s.src !== "app") return { action: "ignorer", raison: "venu de Telegram : jamais republié" };
@@ -402,14 +411,14 @@ export function createBot({ C, stops, lignes, chatId, testIds, salt, site, botId
       const base = sent.filter((m) => m.stop_id === s.stop_id && m.kind === of && m.message_id && !m.fin &&
         Date.parse(m.at) <= at && at - Date.parse(m.at) <= RELAIS_FIN).sort((a, b) => Date.parse(b.at) - Date.parse(a.at))[0];
       if (!base) return { action: "ignorer", raison: "aucun message publié à cet arrêt" };
-      return { action: "repondre", reply_to: base.message_id, base: base.signalement, text: relayText(s, now) };
+      return relay(s, now, { action: "repondre", reply_to: base.message_id, base: base.signalement });
     }
     if (s.kind !== "controle" && s.kind !== "perturbation") return { action: "ignorer", raison: "type inconnu" };
     // un seul message par arrêt et par type en 15 minutes, sauf si ce message a déjà reçu sa fin (ils sont revenus)
     if (sent.some((m) => m.stop_id === s.stop_id && m.kind === s.kind && !m.fin && Math.abs(at - Date.parse(m.at)) <= RELAIS_FENETRE)) {
       return { action: "ignorer", raison: "déjà publié à cet arrêt il y a moins de 15 minutes" };
     }
-    return { action: "envoyer", text: relayText(s, now) };
+    return relay(s, now, { action: "envoyer" });
   }
 
   const SUITE = {
@@ -433,7 +442,7 @@ export function createBot({ C, stops, lignes, chatId, testIds, salt, site, botId
     "perturbation, « partis »). Un message qui suit le tien (« ils montent dans le 8 ») complète ton signalement. Je ne " +
     "garde que le type, l'arrêt, la ligne, le sens et l'heure : jamais le texte ni l'auteur (une empreinte chiffrée sert " +
     "seulement à ne pas compter deux fois la même personne, et à relier tes messages qui se suivent pendant 30 minutes). " +
-    (RELAIS === "groupe" ? "Dans le groupe, je publie aussi les signalements faits dans l'app Vigie, jamais ceux qui viennent du groupe.\n\n"
+    (RELAIS === "groupe" ? "Dans le groupe, je publie aussi les signalements faits dans l'app " + NOM + ", jamais ceux qui viennent du groupe.\n\n"
       : "Je ne poste rien dans le groupe.\n\n") +
     "Pour essayer, écris-moi ici un message comme dans le groupe : je te dis ce que je comprends, sans rien enregistrer.\n\n" +
     "Confidentialité : " + SITE + "/confidentialite.html";
@@ -456,8 +465,8 @@ export function createBot({ C, stops, lignes, chatId, testIds, salt, site, botId
     const text = (msg.text ?? msg.caption ?? "").trim();
     if (/^\/(start|aide|help)(@\w+)?\b/i.test(text)) {
       return "Groupe de test : je réponds ici ce que je comprends de chaque signalement, sans rien enregistrer. " +
-        (RELAIS === "test" ? "J'y publie aussi les signalements faits dans l'app Vigie (essai du relais). "
-          : RELAIS === "groupe" ? "Dans le groupe de signalement, je publie les signalements faits dans l'app Vigie. "
+        (RELAIS === "test" ? "J'y publie aussi les signalements faits dans l'app " + NOM + " (essai du relais). "
+          : RELAIS === "groupe" ? "Dans le groupe de signalement, je publie les signalements faits dans l'app " + NOM + ". "
           : "Dans le groupe de signalement, je ne poste jamais rien. ") + "Carte : " + SITE;
     }
     if (r.p.usable) return understood(r) + " Groupe de test : rien n'est enregistré.";
@@ -524,7 +533,7 @@ export function createBot({ C, stops, lignes, chatId, testIds, salt, site, botId
     const echo = relayed(msg);
     if (msg.chat.type === "private") {
       if (!edited && echo) {
-        out.reply = { method: "sendMessage", chat_id: msg.chat.id, text: "C'est un signalement fait dans l'app Vigie et " +
+        out.reply = { method: "sendMessage", chat_id: msg.chat.id, text: "C'est un signalement fait dans l'app " + NOM + " et " +
           "publié par le bot : il est déjà sur la carte, je ne le compte pas une deuxième fois.", link_preview_options: { is_disabled: true } };
       } else if (!edited && !echo) {
         const text = (msg.text ?? msg.caption ?? "").trim();
