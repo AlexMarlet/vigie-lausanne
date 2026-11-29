@@ -310,7 +310,7 @@ La CI (`.github/workflows/ci.yml`) les lance à chaque push, avec une base Postg
 
 ## Feuille de route
 
-- **Telegram** : bot prêt (voir « Bot Telegram »), à installer quand les admins du groupe l'acceptent.
+- **Telegram** : bot en place dans le groupe de signalement ; relais des signalements de l'app prêt, à activer avec l'accord des admins (voir « Bot Telegram »).
 - **Play Store** : possible via une Trusted Web Activity (PWABuilder). Demande un compte développeur (25 $ une fois), un test fermé de 14 jours avec 12 testeurs pour un nouveau compte personnel, et un nom de domaine propre.
 - **App Store** : compte développeur à 99 $ par an, et Apple refuse les apps qui se contentent d'emballer un site (règle 4.2) : il faudrait des fonctions natives en plus.
 
