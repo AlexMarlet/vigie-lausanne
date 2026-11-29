@@ -109,11 +109,11 @@ export const RELAIS_SQL = {
        at          timestamptz not null,          -- heure du signalement
        stop_id     text not null,
        kind        text not null,                 -- controle ou perturbation (pour une fin : ce qui est terminé)
-       etat        text not null,                 -- en_cours, envoye, repondu, ignore, erreur
+       etat        text not null,                 -- en_cours, envoye, retire (« plus là » traité), ignore, erreur
        raison      text,
        chat        text,
        message_id  bigint,                        -- message publié dans le groupe
-       fin         boolean not null default false -- « plus là » déjà publié en réponse à ce message
+       fin         boolean not null default false -- message retiré du groupe après un « plus là » dans l'app
      )`,
     "create index if not exists relais_at on vigie_private.relais (at)",
     `create table if not exists vigie_private.relais_config (
@@ -194,8 +194,9 @@ const telegram: Envoi = async (method, params) => {
   }
 };
 
-// Publie les signalements de l'app en attente (10 minutes au plus, 10 par appel). Chacun est d'abord réservé dans
-// vigie_private.relais : deux appels qui se croisent ne le publient jamais deux fois. Renvoie le journal, sans texte.
+// Publie les contrôles et perturbations de l'app en attente (10 minutes au plus, 10 par appel) ; un « plus là » retire
+// du groupe les messages de cet arrêt. Chacun est d'abord réservé dans vigie_private.relais : deux appels qui se
+// croisent ne le traitent jamais deux fois. Renvoie le journal, sans texte.
 export async function relayer(envoyer: Envoi = telegram, cible: string = CIBLE): Promise<string[]> {
   const bot = await botP;
   if (!bot || !cible || !DB) return ["relais désactivé"];
@@ -208,7 +209,8 @@ export async function relayer(envoyer: Envoi = telegram, cible: string = CIBLE):
       order by at, id limit 10`;
     // deno-lint-ignore no-explicit-any
     const sent = (await s`select signalement, stop_id, kind, message_id, at, fin from vigie_private.relais
-      where etat = 'envoye' and message_id is not null and at > now() - interval '3 hours'`).map((m: any) =>
+      where etat = 'envoye' and message_id is not null and chat = ${String(cible)}
+        and at > now() - interval '5 hours'`).map((m: any) =>
       ({ signalement: Number(m.signalement), stop_id: m.stop_id, kind: m.kind, message_id: Number(m.message_id),
         at: new Date(m.at).toISOString(), fin: m.fin }));
     for (const g of attente) {
@@ -223,10 +225,11 @@ export async function relayer(envoyer: Envoi = telegram, cible: string = CIBLE):
         log.push(`${r.id} ${kind} · ${r.stop_id} : pas publié (${d.raison})`);
         continue;
       }
-      const params: Record<string, unknown> = { chat_id: cible, text: d.text, link_preview_options: { is_disabled: true } };
+      const params: Record<string, unknown> = d.action === "retirer"
+        ? { chat_id: cible, message_ids: d.messages }      // messages déjà effacés à la main : ignorés par Telegram
+        : { chat_id: cible, text: d.text, link_preview_options: { is_disabled: true } };
       if (d.entities?.length) params.entities = d.entities;   // « Vigie Lausanne » en lien vers l'app
-      if (d.action === "repondre") params.reply_parameters = { message_id: d.reply_to, allow_sending_without_reply: true };
-      const res = await envoyer("sendMessage", params);
+      const res = await envoyer(d.action === "retirer" ? "deleteMessages" : "sendMessage", params);
       if (!res?.ok) {
         const code = Number(res?.error_code) || 0;
         if (!code || code === 429 || code >= 500) {                // passager : repris au prochain signalement de l'app
@@ -239,17 +242,17 @@ export async function relayer(envoyer: Envoi = telegram, cible: string = CIBLE):
         log.push(`${r.id} : refusé par Telegram (${why})`);
         continue;
       }
-      const mid = Number(res.result?.message_id) || null;
-      await s`update vigie_private.relais set etat = ${d.action === "repondre" ? "repondu" : "envoye"}, chat = ${String(cible)},
-              message_id = ${mid} where signalement = ${r.id}`;
-      if (d.action === "repondre") {
-        await s`update vigie_private.relais set fin = true where signalement = ${d.base}`;
-        const b = sent.find((m: { signalement: number }) => m.signalement === d.base);
-        if (b) b.fin = true;
-      } else {
-        sent.push({ signalement: r.id, stop_id: r.stop_id, kind, message_id: mid ?? 0, at: r.at, fin: false });
+      if (d.action === "retirer") {
+        await s`update vigie_private.relais set etat = 'retire', chat = ${String(cible)} where signalement = ${r.id}`;
+        await s`update vigie_private.relais set fin = true where signalement in ${s(d.bases)}`;
+        for (const m of sent) if (d.bases.includes(m.signalement)) m.fin = true;
+        log.push(`${r.id} fin · ${r.stop_id} : ${d.messages.length} message(s) retiré(s) du groupe`);
+        continue;
       }
-      log.push(`${r.id} ${kind} · ${r.stop_id} : ${d.action === "repondre" ? "publié en réponse au message de l'arrêt" : "publié"}`);
+      const mid = Number(res.result?.message_id) || null;
+      await s`update vigie_private.relais set etat = 'envoye', chat = ${String(cible)}, message_id = ${mid} where signalement = ${r.id}`;
+      sent.push({ signalement: r.id, stop_id: r.stop_id, kind, message_id: mid ?? 0, at: r.at, fin: false });
+      log.push(`${r.id} ${kind} · ${r.stop_id} : publié`);
     }
   });
   return log;

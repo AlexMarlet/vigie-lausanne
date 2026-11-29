@@ -1,6 +1,6 @@
 // Relais des signalements de l'app vers le groupe Telegram (supabase/functions/telegram/index.ts) sur un vrai
 // PostgreSQL : préparation (tables, fonction du déclencheur ; pg_net n'existe pas ici : une fausse net.http_post note
-// les appels), seul un signalement de l'app déclenche un appel, publication, regroupement, « plus là » en réponse,
+// les appels), seul un signalement de l'app déclenche un appel, publication, regroupement, « plus là » (message retiré),
 // réservation (jamais deux fois), erreurs de Telegram, signalements trop anciens. Lancé par la CI après
 // supabase/test_schema.py et node tools/bot_bundle.mjs :
 //   SUPABASE_DB_URL=postgres://postgres:postgres@localhost:5432/postgres \
@@ -69,7 +69,7 @@ let prochain = 1000;
 // deno-lint-ignore no-explicit-any
 const telegram = async (method: string, params: any) => {
   envois.push({ method, ...params });
-  return { ok: true, result: { message_id: ++prochain } };
+  return { ok: true, result: method === "sendMessage" ? { message_id: ++prochain } : true };
 };
 const log1 = await mod.relayer(telegram, "-100777");
 check(envois.length === 1 && envois[0].method === "sendMessage" && envois[0].chat_id === "-100777" &&
@@ -92,15 +92,24 @@ await mod.relayer(telegram, "-100777");
 const r2 = await admin`select etat, raison from vigie_private.relais where signalement = ${id2}`;
 check(envois.length === 1 && r2[0]?.etat === "ignore" && /15 minutes/.test(r2[0]?.raison), "même arrêt peu après : regroupé, pas republié");
 
-// « plus là » dans l'app : réponse au message de l'arrêt
+// « plus là » dans l'app : rien de publié, le message de l'arrêt est retiré du groupe
 const id3 = await signaler("fin", "flon", { of: "controle" });
-await mod.relayer(telegram, "-100777");
-check(envois.length === 2 && envois[1].reply_parameters?.message_id === 1001 && envois[1].text.startsWith("✅ Plus de contrôle à Lausanne-Flon"),
-  "« plus là » : publié en réponse au message de Flon");
-check(envois[1].entities?.[0]?.type === "text_link", "« plus là » : nom de l'app en lien aussi");
+const log3 = await mod.relayer(telegram, "-100777");
+check(envois.length === 2 && envois[1].method === "deleteMessages" && envois[1].chat_id === "-100777" &&
+  JSON.stringify(envois[1].message_ids) === "[1001]" && !envois.some((e) => /Plus de contrôle/.test(e.text ?? "")),
+  "« plus là » : aucun message publié, celui de Flon retiré du groupe (" + log3.join(" ; ") + ")");
 const base = await admin`select fin from vigie_private.relais where signalement = ${id1}`;
 const r3 = await admin`select etat from vigie_private.relais where signalement = ${id3}`;
-check(base[0].fin === true && r3[0].etat === "repondu", "message de Flon marqué « fin publiée »");
+check(base[0].fin === true && r3[0].etat === "retire", "message de Flon noté retiré, « plus là » noté traité");
+const id3b = await signaler("controle", "flon");
+await mod.relayer(telegram, "-100777");
+check(envois.length === 3 && envois[2].method === "sendMessage" && /Lausanne-Flon/.test(envois[2].text) &&
+  (await admin`select etat from vigie_private.relais where signalement = ${id3b}`)[0]?.etat === "envoye",
+  "contrôle revenu à Flon après le « plus là » : publié de nouveau, même dans les 15 minutes");
+const id3c = await signaler("controle", "flon");
+await mod.relayer(telegram, "-100888");
+check(envois.length === 4 && envois[3].chat_id === "-100888",
+  "autre groupe cible (passage du groupe de test au vrai groupe) : les messages de l'ancien groupe ne comptent pas");
 
 // deux appels qui se croisent : un seul envoi
 const id4 = await signaler("perturbation", "chauderon", { line: "9" });

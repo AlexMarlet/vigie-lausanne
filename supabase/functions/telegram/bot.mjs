@@ -20,8 +20,9 @@
 // 30 minutes au plus, une empreinte de l'auteur pour relier ses messages qui se suivent, toutes salées, donc non
 // réversibles.
 //
-// Relais (TG_RELAIS, désactivé par défaut) : le bot publie dans le groupe les signalements faits dans l'app, et
-// seulement ceux-là (relayText, decideRelais ; envoi par index.ts). Pas de boucle : un signalement venu de Telegram
+// Relais (TG_RELAIS, désactivé par défaut) : le bot publie dans le groupe les contrôles et perturbations signalés dans
+// l'app, et seulement ceux-là (relayText, decideRelais ; envoi par index.ts). Un « plus là » dans l'app n'est jamais
+// publié : il retire du groupe le message de cet arrêt. Pas de boucle : un signalement venu de Telegram
 // n'est jamais republié, et le bot ne tire jamais de signalement de ses propres messages, d'un de ses messages
 // transféré ni d'une copie d'un relais (marque « app Vigie » dans le texte). Une réponse d'une personne à un relais
 // (« partis », « toujours là ») compte comme n'importe quelle réponse : c'est une information nouvelle.
@@ -100,7 +101,6 @@ const NOM = "Vigie Lausanne";         // nom de l'app dans les messages du bot ;
 const HM = new Intl.DateTimeFormat("fr-CH", { timeZone: "Europe/Zurich", hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
 const RELAIS_FRAIS = 10 * 60000;      // un signalement de l'app plus ancien n'est plus publié (déclencheur en panne…)
 const RELAIS_FENETRE = 15 * 60000;    // un seul message par arrêt et par type dans ce délai
-const RELAIS_FIN = 2 * 3600000;       // « plus là » publié en réponse au message de l'arrêt, s'il a moins de 2 h
 const RELAIS_RETARD = 2 * 60000;      // publié plus tard (Telegram indisponible…) : le message donne l'heure du signalement
 
 export function createBot({ C, stops, lignes, chatId, testIds, salt, site, botId, relais }) {
@@ -381,10 +381,6 @@ export function createBot({ C, stops, lignes, chatId, testIds, salt, site, botId
   function relayText(s, now) {
     const at = Date.parse(s.at);
     const late = now - at > RELAIS_RETARD ? HM.format(new Date(at)) : "";
-    if (s.kind === "fin") {
-      return (s.of_kind === "perturbation" ? "✅ Perturbation terminée à " : "✅ Plus de contrôle à ") + name(s.stop_id) +
-        ", d’après l’app " + NOM + (late ? " (signalé à " + late + ")" : "");
-    }
     const d = describe({ kind: s.kind, sub: s.sub, stopId: s.stop_id }, { line: s.line || null, dir: s.direction || null });
     return (s.kind === "controle" ? "🚨 " : "⚠️ ") + d.charAt(0).toUpperCase() + d.slice(1) +
       "\n📱 Signalé dans l’app " + NOM + (late ? " à " + late : "");
@@ -397,24 +393,28 @@ export function createBot({ C, stops, lignes, chatId, testIds, salt, site, botId
     return Object.assign(decision, { text, entities: i < 0 ? [] : [{ type: "text_link", offset: i, length: NOM.length, url: SITE }] });
   }
 
-  // Faut-il publier ce signalement ? s : { kind, sub, of_kind, stop_id, line, direction, src, at } ; sent : messages
-  // déjà publiés pour des signalements de l'app [{ signalement, stop_id, kind, message_id, at, fin }] ; now en ms.
-  // → { action: "envoyer" } | { action: "repondre", reply_to, base } (fin, en réponse au message de l'arrêt) |
-  //   { action: "ignorer", raison }, avec text et entities (nom de l'app en lien) pour les deux premières.
+  // Que faire de ce signalement de l'app ? s : { kind, sub, of_kind, stop_id, line, direction, src, at } ; sent : messages
+  // déjà publiés dans le groupe cible [{ signalement, stop_id, kind, message_id, at, fin (retiré) }] ; now en ms.
+  // → { action: "envoyer", text, entities } (contrôle ou perturbation ; nom de l'app en lien) |
+  //   { action: "retirer", messages, bases } (« plus là » : jamais publié ; les messages de cet arrêt sont retirés) |
+  //   { action: "ignorer", raison }
   function decideRelais(s, sent, now) {
     const at = Date.parse(s.at);
     if (s.src !== "app") return { action: "ignorer", raison: "venu de Telegram : jamais republié" };
     if (!(now - at <= RELAIS_FRAIS)) return { action: "ignorer", raison: "trop ancien" };
     if (!gaz.byId.has(s.stop_id)) return { action: "ignorer", raison: "arrêt inconnu" };
     if (s.kind === "fin") {
+      // « plus là » dans l'app : rien n'est publié ; les messages de cet arrêt pour ce type, tant que la carte les
+      // affiche encore (2 h pour un contrôle, 4 h pour une perturbation), sont retirés du groupe
       const of = s.of_kind === "perturbation" ? "perturbation" : "controle";
-      const base = sent.filter((m) => m.stop_id === s.stop_id && m.kind === of && m.message_id && !m.fin &&
-        Date.parse(m.at) <= at && at - Date.parse(m.at) <= RELAIS_FIN).sort((a, b) => Date.parse(b.at) - Date.parse(a.at))[0];
-      if (!base) return { action: "ignorer", raison: "aucun message publié à cet arrêt" };
-      return relay(s, now, { action: "repondre", reply_to: base.message_id, base: base.signalement });
+      const win = C.CFG[of].maxAge * 60000;
+      const old = sent.filter((m) => m.stop_id === s.stop_id && m.kind === of && m.message_id && !m.fin &&
+        Date.parse(m.at) <= at && at - Date.parse(m.at) <= win);
+      if (!old.length) return { action: "ignorer", raison: "aucun message publié à cet arrêt" };
+      return { action: "retirer", messages: old.map((m) => m.message_id), bases: old.map((m) => m.signalement) };
     }
     if (s.kind !== "controle" && s.kind !== "perturbation") return { action: "ignorer", raison: "type inconnu" };
-    // un seul message par arrêt et par type en 15 minutes, sauf si ce message a déjà reçu sa fin (ils sont revenus)
+    // un seul message par arrêt et par type en 15 minutes, sauf si ce message a été retiré (ils sont revenus)
     if (sent.some((m) => m.stop_id === s.stop_id && m.kind === s.kind && !m.fin && Math.abs(at - Date.parse(m.at)) <= RELAIS_FENETRE)) {
       return { action: "ignorer", raison: "déjà publié à cet arrêt il y a moins de 15 minutes" };
     }
