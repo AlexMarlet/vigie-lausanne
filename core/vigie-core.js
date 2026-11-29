@@ -64,6 +64,7 @@
   function buildGazetteer(stops) {
     const exact = new Map();   // "tok tok" -> stopId
     const same = new Map();    // "tok tok" -> [stopId…] : tous les arrêts de ce nom (homonymes), dans l'ordre
+    const full = new Map();    // nom avec ses petits mots ("sur roche") -> stopId : départage les homonymes de same
     const single = [];          // alias à un seul mot, pour le flou
     const multi = new Map();    // mot → noms de plusieurs mots qui le contiennent [clé, arrêt, nombre de mots], pour le flou
     const byId = new Map();
@@ -79,6 +80,8 @@
         if (!exact.has(key)) exact.set(key, s.id);
         if (!same.has(key)) same.set(key, []);
         if (!same.get(key).includes(s.id)) same.get(key).push(s.id);
+        const f = tokens(n, true).join(" ");
+        if (!full.has(f)) full.set(f, s.id);
         maxLen = Math.max(maxLen, t.length);
         if (t.length === 1 && t[0].length >= 5) single.push([t[0], s.id]);
         if (t.length >= 2) {
@@ -89,7 +92,7 @@
         }
       }
     }
-    return { exact, same, single, multi, byId, maxLen: Math.min(maxLen, 5) };
+    return { exact, same, full, single, multi, byId, maxLen: Math.min(maxLen, 5) };
   }
 
   // mots courants qui ne doivent jamais être pris pour un arrêt mal orthographié
@@ -223,11 +226,27 @@
       .replace(/[\u{1F68C}\u{1F68D}\u{1F68E}\u{1F687}\u{1F688}\u{1F68A}\u{1F683}\u{1F68B}]\uFE0F?/gu, " ligne ");   // 🚌 🚇 🚊 : lignes concernées
     const norm = normalize(prepared);
     const tok = tokens(prepared);
+    const all = tokens(prepared, true), pos = [];   // tous les mots, petits mots compris ; pos[i] : place de tok[i] dans all
+    all.forEach((w, k) => { if (!FILLER.has(w)) pos.push(k); });
     const hits = findStops(tok, gaz);
     const line = findLine(norm);
+    // deux arrêts du même nom une fois les petits mots retirés (« Sur Roche », gare du LEB, et « Roche » à Renens) :
+    // les petits mots écrits juste avant le nom choisissent (« à Sur-Roche » : Sur Roche ; « à Roche » : Renens)
+    const named = (h) => {
+      const ids = h && !h.fuzzy && gaz.full && gaz.same && gaz.same.get(h.key);
+      if (!ids || ids.length < 2) return h;
+      const end = pos[h.i + h.n - 1] + 1;
+      let id = null;
+      for (let k = pos[h.i]; k >= 0 && (k === pos[h.i] || FILLER.has(all[k])); k--) {
+        const x = gaz.full.get(all.slice(k, end).join(" "));
+        if (x && ids.includes(x)) id = x;
+      }
+      return id && id !== h.id ? Object.assign({}, h, { id }) : h;
+    };
     // deux arrêts du même nom : celui que dessert la ligne citée (« LEB Bel-Air » : la gare du LEB, pas Bel-Air à Lausanne)
     const serves = (id) => ((gaz.byId.get(id) || {}).lines || []).includes(line);
     const onLine = (h) => {
+      h = named(h);
       if (!h || !line || !h.key || serves(h.id)) return h;
       const alt = (gaz.same && gaz.same.get(h.key) || []).find(serves);
       return alt ? Object.assign({}, h, { id: alt }) : h;
@@ -239,8 +258,6 @@
     // Bourdonnette ») : rien d'autre entre eux que « et », « à », « l'arrêt »…
     const moreStopIds = [];
     if (loc) {
-      const all = tokens(prepared, true), pos = [];
-      all.forEach((w, k) => { if (!FILLER.has(w)) pos.push(k); });
       let last = locHit;
       for (const h of hits) {
         if (h.i <= last.i || h.isDirection) continue;
@@ -258,12 +275,16 @@
     const words = norm ? norm.split(" ").length : 0;
     const offTopic = RE_PAST.test(norm) || (words >= 12 && !line && !dir && !RE_CUE.test(norm));
     const stopId = loc ? loc.id : null;
+    // le type se lit sans les noms d'arrêt : « contrôle à Devin » n'est pas une déviation
+    const inName = new Set();
+    for (const h of hits) if (!h.fuzzy) for (let k = pos[h.i]; k <= pos[h.i + h.n - 1]; k++) inName.add(k);
+    const ev = all.map((w, k) => (inName.has(k) ? "_" : w)).join(" ");
     if (isQuestion) kind = "question";
     else if (offTopic) kind = "autre";
-    else if (RE_RESTORED.test(norm)) { kind = "fin"; of = "perturbation"; }
-    else if (RE_CLEAR.test(norm) && (RE_CLEAR_STRONG.test(norm) || !stopId)) { kind = "fin"; of = "controle"; }
+    else if (RE_RESTORED.test(ev)) { kind = "fin"; of = "perturbation"; }
+    else if (RE_CLEAR.test(ev) && (RE_CLEAR_STRONG.test(ev) || !stopId)) { kind = "fin"; of = "controle"; }
     else {
-      for (const [k, re] of RE_PERT) if (re.test(norm)) { kind = "perturbation"; sub = k; break; }
+      for (const [k, re] of RE_PERT) if (re.test(ev)) { kind = "perturbation"; sub = k; break; }
     }
     return {
       kind, sub, of,

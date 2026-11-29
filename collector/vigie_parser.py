@@ -83,6 +83,7 @@ class Gazetteer:
     def __init__(self, stops: list[dict]):
         self.exact: dict[str, str] = {}
         self.same: dict[str, list[str]] = {}   # tous les arrêts d'un même nom (homonymes), dans l'ordre
+        self.full: dict[str, str] = {}   # nom avec ses petits mots ("sur roche") → arrêt : départage les homonymes de same
         self.single: list[tuple[str, str]] = []
         self.multi: dict[str, list[tuple[str, str, int]]] = {}   # mot → noms de plusieurs mots qui le contiennent
         self.by_id: dict[str, dict] = {}
@@ -99,6 +100,7 @@ class Gazetteer:
                 self.exact.setdefault(key, s["id"])
                 if s["id"] not in self.same.setdefault(key, []):
                     self.same[key].append(s["id"])
+                self.full.setdefault(" ".join(tokens(n, keep_filler=True)), s["id"])
                 self.max_len = max(self.max_len, len(t))
                 if len(t) == 1 and len(t[0]) >= 5:
                     self.single.append((t[0], s["id"]))
@@ -217,14 +219,31 @@ def parse_message(text: str, gaz: Gazetteer) -> dict:
     prepared = re.sub("[\U0001F68C\U0001F68D\U0001F68E\U0001F687\U0001F688\U0001F68A\U0001F683\U0001F68B]\uFE0F?", " ligne ", prepared)
     norm = normalize(prepared)
     tok = tokens(prepared)
+    words_all = tokens(prepared, keep_filler=True)   # tous les mots ; pos[i] : place de tok[i] dans words_all
+    pos = [k for k, w in enumerate(words_all) if w not in FILLER]
     hits = _find_stops(tok, gaz)
     line = find_line(norm)
+
+    # deux arrêts du même nom une fois les petits mots retirés (« Sur Roche », gare du LEB, et « Roche » à Renens) :
+    # les petits mots écrits juste avant le nom choisissent (« à Sur-Roche » : Sur Roche ; « à Roche » : Renens)
+    def named(h):
+        ids = gaz.same.get(h.get("key") or "", []) if h and not h["fuzzy"] else []
+        if len(ids) < 2:
+            return h
+        end, k, sid = pos[h["i"] + h["n"] - 1] + 1, pos[h["i"]], None
+        while k >= 0 and (k == pos[h["i"]] or words_all[k] in FILLER):
+            x = gaz.full.get(" ".join(words_all[k:end]))
+            if x and x in ids:
+                sid = x
+            k -= 1
+        return {**h, "id": sid} if sid and sid != h["id"] else h
 
     # deux arrêts du même nom : celui que dessert la ligne citée (« LEB Bel-Air » : la gare du LEB)
     def serves(sid):
         return line in (gaz.by_id.get(sid, {}).get("lines") or [])
 
     def on_line(h):
+        h = named(h)
         if not h or not line or not h.get("key") or serves(h["id"]):
             return h
         alt = next((sid for sid in gaz.same.get(h["key"], []) if serves(sid)), None)
@@ -239,8 +258,6 @@ def parse_message(text: str, gaz: Gazetteer) -> dict:
     # et Bourdonnette ») : rien d'autre entre eux que « et », « à », « l'arrêt »…
     more = []
     if loc:
-        words_all = tokens(prepared, keep_filler=True)
-        pos = [k for k, w in enumerate(words_all) if w not in FILLER]
         last = loc_hit
         for h in hits:
             if h["i"] <= last["i"] or h["is_direction"]:
@@ -258,17 +275,20 @@ def parse_message(text: str, gaz: Gazetteer) -> dict:
     words = len(norm.split(" ")) if norm else 0
     off_topic = bool(RE_PAST.search(norm)) or (words >= 12 and not line and not dirh and not RE_CUE.search(norm))
     stop_id = loc["id"] if loc else None
+    # le type se lit sans les noms d'arrêt : « contrôle à Devin » n'est pas une déviation
+    in_name = {k for h in hits if not h["fuzzy"] for k in range(pos[h["i"]], pos[h["i"] + h["n"] - 1] + 1)}
+    ev = " ".join("_" if k in in_name else w for k, w in enumerate(words_all))
     if ends_with_q or ("?" in raw and RE_QUESTION.search(norm)):
         kind = "question"
     elif off_topic:
         kind = "autre"
-    elif RE_RESTORED.search(norm):
+    elif RE_RESTORED.search(ev):
         kind, of = "fin", "perturbation"
-    elif RE_CLEAR.search(norm) and (RE_CLEAR_STRONG.search(norm) or not stop_id):
+    elif RE_CLEAR.search(ev) and (RE_CLEAR_STRONG.search(ev) or not stop_id):
         kind, of = "fin", "controle"
     else:
         for k, rx in RE_PERT:
-            if rx.search(norm):
+            if rx.search(ev):
                 kind, sub = "perturbation", k
                 break
     return {

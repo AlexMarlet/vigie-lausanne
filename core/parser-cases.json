@@ -613,5 +613,54 @@
    "stopId": "ours",
    "moreStopIds": []
   }
+ },
+ {
+  "msg": "Contrôleurs à Devin ligne 42",
+  "exp": {
+   "kind": "controle",
+   "sub": null,
+   "stopId": "devin",
+   "line": "42"
+  }
+ },
+ {
+  "msg": "le 42 dévié à Devin",
+  "exp": {
+   "kind": "perturbation",
+   "sub": "deviation",
+   "stopId": "devin",
+   "line": "42"
+  }
+ },
+ {
+  "msg": "2 contrôleurs à Sur-Roche",
+  "exp": {
+   "kind": "controle",
+   "stopId": "sur-roche"
+  }
+ },
+ {
+  "msg": "controle sur roche",
+  "exp": {
+   "kind": "controle",
+   "stopId": "sur-roche"
+  }
+ },
+ {
+  "msg": "contrôle à Roche",
+  "exp": {
+   "kind": "controle",
+   "stopId": "roche"
+  }
+ },
+ {
+  "msg": "ils sont à Sur Roche et à Roche",
+  "exp": {
+   "kind": "controle",
+   "stopId": "sur-roche",
+   "moreStopIds": [
+    "roche"
+   ]
+  }
  }
 ]

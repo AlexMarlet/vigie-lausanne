@@ -188,6 +188,8 @@ Avec l'accord de ses admins, le bot lit le groupe Telegram de signalement et met
   message est placé seul ;
 - plusieurs arrêts reliés par « et » (« 2 équipes à Vieux-Moulin et Grande-Borde direction Le Mont ») : un
   signalement à chacun, avec la même ligne et le même sens visé ;
+- un nom d'arrêt ne compte jamais comme mot-clé : « contrôle à Devin » reste un contrôle (pas une « déviation »). Deux
+  arrêts que seul un petit mot distingue (« Sur Roche », gare du LEB, et « Roche » à Renens) : le nom écrit choisit ;
 - ignorés : les questions (« il y en a encore à Ours ? ») et les messages hors sujet (un fait d'hier, une longue
   discussion sans arrêt ni ligne) ;
 - les messages du bot de signalement anonyme du groupe (🚏 arrêt, ➡️ direction, 🚌 lignes) sont compris aussi. Telegram ne
@@ -301,7 +303,7 @@ site) et se recalcule à chaque nouveau signalement (temps réel de la table `si
 
 | Commande | Vérifie |
 |---|---|
-| `node core/test-core.js` | parseur de messages (72 cas, sur les 463 arrêts), confiance, sens, position estimée, vitesse apprise |
+| `node core/test-core.js` | parseur de messages (78 cas, sur les 463 arrêts), confiance, sens, position estimée, vitesse apprise |
 | `node core/test-bot.mjs` | bot Telegram : signalements tirés des messages, réponses « partis », suites (« ils montent dans le 8 »), questions et hors-sujet, sens approché, deux arrêts dans un message, empreintes, autres groupes, groupe de test, messages privés, relais des signalements de l'app (jamais relus, texte, quoi publier) |
 | `npx deno@2.9.6 run --allow-env --allow-net --allow-read --node-modules-dir=none tools/test_suites.ts` | mémoire des suites du bot sur un vrai PostgreSQL : table, lecture, mise à jour, rien au-delà de 30 min (`SUPABASE_DB_URL`, après `node tools/bot_bundle.mjs`) |
 | `npx deno@2.9.6 run --allow-env --allow-net --allow-read --node-modules-dir=none tools/test_relais.ts` | relais des signalements de l'app sur un vrai PostgreSQL : déclencheur (seulement pour l'app), publication, regroupement, « plus là » en réponse, jamais deux fois, erreurs de Telegram (après `test_schema.py`) |
