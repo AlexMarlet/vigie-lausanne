@@ -225,6 +225,14 @@ def write_dashboard(dist: pathlib.Path, data: dict, config: dict, common_head: s
     connect = f"{base} {base.replace('https://', 'wss://', 1)}" if base.startswith("https://") else ""
     page = (read(f"web/{DASHBOARD}/index.html").replace("<!--@HEAD@-->", head).replace("__CONNECT__", connect)
             .replace("/*@CONFIG@*/", json.dumps(config, ensure_ascii=False).replace("<", "\\u003c")))
+    # chaque fichier de la page appelé avec l'empreinte de son contenu (…/tableau.js?v=…) : après une mise à jour, un
+    # navigateur ne peut pas garder l'ancien script avec la nouvelle page
+    for attr, name in (("href", "tableau.css"), ("src", "d3.min.js"), ("src", "tableau.js")):
+        before = f'{attr}="{name}"'
+        if page.count(before) != 1:
+            fail(f"{DASHBOARD}/index.html : {before} introuvable")
+        version = hashlib.sha256((out / name).read_bytes()).hexdigest()[:10]
+        page = page.replace(before, f'{attr}="{name}?v={version}"')
     for marker in ("<!--@", "/*@", "__CONNECT__"):
         if marker in page:
             fail(f"{DASHBOARD}/index.html : marqueur non remplacé : {marker}")

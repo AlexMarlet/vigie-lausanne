@@ -850,7 +850,11 @@
   });
   dash.draw("v-notes", (el) => {
     const r = rows("v_totaux"), x = r && r[0], n = [];
-    if (x && x.echantillon > 1) n.push("Cloudflare n'a enregistré qu'une partie des chargements (environ 1 sur " + F.n.format(Math.round(x.echantillon)) + ") puis a multiplié : ce sont des estimations.");
+    if (x && x.echantillon > 1) {
+      const k = F.n.format(Math.round(x.echantillon));
+      n.push("Cloudflare n'enregistre qu'environ un chargement sur " + k + ", puis multiplie par " + k + " : avec peu de visites, " +
+        "les chiffres avancent par paquets de " + k + " et restent approximatifs.");
+    }
     if (x && x.robots) n.push("Cloudflare n'a pas pu écarter les robots : ils sont comptés.");
     el.textContent = n.join(" ");
     el.hidden = !n.length;
@@ -1064,7 +1068,14 @@
           montrerPorte("Clé refusée : ouvre ton lien personnel, ou colle la clé à nouveau.");
           return;
         }
-        etat("erreur", "Mise à jour impossible (" + (e.name === "AbortError" ? "délai dépassé" : e.message) + "). Nouvel essai dans une minute.");
+        const raison = e.name === "AbortError" ? "délai dépassé" : e.message;
+        etat("erreur", "Mise à jour impossible (" + raison + "). Nouvel essai dans une minute.");
+        if (!dash.has()) {                 // rien d'affiché encore : la partie Visites le dit aussi, pas « Chargement… »
+          document.querySelectorAll('[data-draw="visites-etat"]').forEach((p) => {
+            p.hidden = false;
+            p.textContent = "Statistiques pas encore chargées (" + raison + "). Nouvel essai dans une minute.";
+          });
+        }
         planifier(60000);
       } finally {
         enCours = null;

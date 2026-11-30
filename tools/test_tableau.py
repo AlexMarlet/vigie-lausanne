@@ -213,6 +213,9 @@ async def main():
     stats_url = (config.get("supabaseUrl") or "https://exemple.supabase.co").rstrip("/") + "/functions/v1/stats"
     url = serve()
     state = {"data": fixture(), "status": 200, "keys": [], "calls": 0}
+    page_html = (DIST / "apprentissage/index.html").read_text(encoding="utf-8")
+    versions = re.findall(r'(?:src|href)="(tableau\.css|d3\.min\.js|tableau\.js)\?v=[0-9a-f]{10}"', page_html)
+    check(sorted(versions) == ["d3.min.js", "tableau.css", "tableau.js"], f"fichiers de la page appelés avec leur empreinte {versions}")
 
     async def fake_stats(route):
         req = route.request
@@ -343,6 +346,17 @@ async def main():
             check(not errors, f"visites {cas} : aucune erreur JavaScript " + "; ".join(errors[:3]))
             await ctx.close()
         state["data"] = complet
+
+        # statistiques impossibles à charger dès l'ouverture : la partie Visites dit pourquoi, pas « Chargement… »
+        state["status"] = 500
+        ctx, page, errors = await new_page(390)
+        await page.goto(url + "#cle=" + CLE)
+        ok = await attendre(page, "document.querySelector('#etat').dataset.etat === 'erreur'")
+        msg = await page.text_content("[data-draw='visites-etat']") or ""
+        check(ok and "pas encore chargées (serveur 500)" in msg and await page.is_visible("[data-draw='visites-etat']"),
+              f"statistiques en erreur : la partie Visites le dit « {msg} »")
+        await ctx.close()
+        state["status"] = 200
 
         # 6. accès depuis l'app : rien de visible sans clé, cinq appuis sur le titre de la vitesse apprise ouvrent la
         #    page ; avec une clé gardée sur l'appareil, un lien « Apprentissage » en bas de la légende
