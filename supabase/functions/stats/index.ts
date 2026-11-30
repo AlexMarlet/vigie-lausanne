@@ -5,10 +5,15 @@
 // .github/workflows/stats.yml et tableau.yml) ; sinon 401. Déployée par .github/workflows/bot.yml.
 // Lue aussi par la page privée du site, /apprentissage/ (web/apprentissage/), depuis le navigateur : réponses
 // CORS pour le site seulement, et un même résultat servi pendant 15 s à plusieurs onglets ou rafraîchissements.
+// Avec les secrets CLOUDFLARE_ANALYTICS_TOKEN (lecture seule) et CLOUDFLARE_ACCOUNT_ID, la réponse contient aussi les
+// visites du site des 30 derniers jours (Cloudflare Web Analytics, voir visites.ts) ; sinon « visites » est « absent ».
 import postgres from "npm:postgres@3.4.9";
+import { visitesEnCache } from "./visites.ts";
 
 const TOKEN = Deno.env.get("TELEGRAM_BOT_TOKEN") ?? "";
 const DB = Deno.env.get("SUPABASE_DB_URL") ?? "";
+const CF_JETON = Deno.env.get("CLOUDFLARE_ANALYTICS_TOKEN") ?? "";
+const CF_COMPTE = Deno.env.get("CLOUDFLARE_ACCOUNT_ID") ?? "";
 const ENC = new TextEncoder();
 const SITES = new Set(["https://vigie-lausanne.ch", "https://www.vigie-lausanne.ch"]);
 const MEMO_MS = 15_000;
@@ -82,10 +87,12 @@ async function stats(sql: any) {
 }
 
 async function calcul(): Promise<string> {
+  const visites = visitesEnCache({ jeton: CF_JETON, compte: CF_COMPTE });   // en même temps que la base ; jamais d'exception
   const sql = postgres(DB, { prepare: false, max: 1, idle_timeout: 5, connect_timeout: 15 });
   try {
     // deno-lint-ignore no-explicit-any
-    return JSON.stringify(await sql.begin("read only", (tx: any) => stats(tx)));
+    const base = await sql.begin("read only", (tx: any) => stats(tx));
+    return JSON.stringify({ ...base, visites: await visites });
   } finally {
     await sql.end({ timeout: 2 });
   }

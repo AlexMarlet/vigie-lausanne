@@ -6,6 +6,8 @@ name: Bot Telegram
 # message → Copier le lien). Sans TELEGRAM_BOT_TOKEN, il ne fait rien.
 # Variable du dépôt TG_RELAIS (facultative) : « test » publie les signalements faits dans l'app dans le groupe de test,
 # « groupe » dans le groupe de signalement (avec l'accord de ses admins) ; absente : le bot ne publie rien.
+# Secret CLOUDFLARE_ANALYTICS_TOKEN (facultatif, jeton Cloudflare en lecture seule « Account Analytics : Read ») : avec
+# CLOUDFLARE_ACCOUNT_ID, la fonction « stats » montre les visites du site dans le tableau Apprentissage.
 
 on:
   workflow_dispatch:
@@ -68,6 +70,9 @@ jobs:
 
       - name: Déployer la fonction et ses secrets
         if: steps.check.outputs.mode == 'deploy'
+        env:
+          CLOUDFLARE_ANALYTICS_TOKEN: ${{ secrets.CLOUDFLARE_ANALYTICS_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         run: |
           # valeurs vérifiées par « Bot et groupe » (un lien y devient l'identifiant) : VIGIE_TG_CHAT_ID,
           # VIGIE_TG_TEST_CHAT_ID, VIGIE_TG_RELAIS (vide si le relais est désactivé ou impossible)
@@ -76,12 +81,25 @@ jobs:
             ok="VIGIE_$v"
             if [ -n "${!ok:-}" ]; then a_definir+=("$v=${!ok}"); else a_retirer+=("$v"); fi
           done
+          # visites du site (Cloudflare Web Analytics) dans le tableau Apprentissage : jeton en lecture seule
+          if [ -n "${CLOUDFLARE_ANALYTICS_TOKEN:-}" ] && [ -n "${CLOUDFLARE_ACCOUNT_ID:-}" ]; then
+            a_definir+=(CLOUDFLARE_ANALYTICS_TOKEN="$CLOUDFLARE_ANALYTICS_TOKEN" CLOUDFLARE_ACCOUNT_ID="$CLOUDFLARE_ACCOUNT_ID")
+          else
+            a_retirer+=(CLOUDFLARE_ANALYTICS_TOKEN CLOUDFLARE_ACCOUNT_ID)
+          fi
           supabase secrets set --project-ref "$REF" --yes "${a_definir[@]}" > /dev/null
           [ ${#a_retirer[@]} -eq 0 ] || supabase secrets unset --project-ref "$REF" --yes "${a_retirer[@]}" > /dev/null 2>&1 || true
           supabase functions deploy telegram --project-ref "$REF" --no-verify-jwt --use-api --yes
           # statistiques d'apprentissage, en lecture seule, protégées par une clé tirée du jeton du bot (voir stats.yml)
           supabase functions deploy stats --project-ref "$REF" --no-verify-jwt --use-api --yes
           echo "::notice title=Fonction::telegram et stats déployées sur le projet $REF"
+
+      - name: Visites du site (Cloudflare, lecture seule)
+        if: steps.check.outputs.mode == 'deploy'
+        env:
+          CLOUDFLARE_ANALYTICS_TOKEN: ${{ secrets.CLOUDFLARE_ANALYTICS_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: npx --yes deno@2.9.6 run --allow-env --allow-net=api.cloudflare.com --node-modules-dir=none tools/visites_cloudflare.ts
 
       - name: Brancher Telegram et tester en ligne
         if: steps.check.outputs.mode == 'deploy'

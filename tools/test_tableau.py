@@ -6,7 +6,8 @@ aucune donnée réelle, aucune requête vers Supabase (fonction « stats » et t
 Vérifie : accès refusé sans clé, lien personnel (#cle=… gardée puis effacée de l'adresse), clé envoyée à la
 fonction, chiffres et graphiques remplis, aucun texte qui en chevauche un autre (téléphone, tablette,
 ordinateur, clair et sombre), mise à jour après un signalement annoncé en temps réel (couple surligné),
-clé refusée (retour à l'accès privé), aucune erreur JavaScript ; depuis l'app : accès discret par la légende.
+clé refusée (retour à l'accès privé), aucune erreur JavaScript ; depuis l'app : accès discret par la légende ;
+visites de l'app (Cloudflare) : chiffres, graphiques, et messages quand elles manquent ou que Cloudflare refuse.
 """
 import asyncio
 import copy
@@ -18,6 +19,7 @@ import pathlib
 import re
 import sys
 import threading
+from zoneinfo import ZoneInfo
 
 from playwright.async_api import async_playwright
 
@@ -88,7 +90,60 @@ def fixture() -> dict:
         "presence": [{"stop_id": stops[0], "src": "telegram", "at": last, "depuis_premier": 12, "depuis_dernier": 4, "n": 2}],
         "confirmations": [{"src": "telegram", "n": ctl, "confirment": 11}, {"src": "app", "n": 9, "confirment": 2}],
         "telegram": telegram,
+        "visites": visites(t0 + dt.timedelta(days=9)),
     }
+
+
+ZURICH = ZoneInfo("Europe/Zurich")
+
+
+def visites(fin: dt.datetime) -> dict:
+    """Visites fictives au format de supabase/functions/stats/visites.ts : comptage depuis le 6 novembre (minuit à
+    Lausanne), fenêtre de 30 jours jusqu'à `fin`, répartitions cohérentes avec le total."""
+    iso = lambda t: t.astimezone(dt.timezone.utc).isoformat().replace("+00:00", "Z")
+    debut = (fin.astimezone(ZURICH).replace(hour=0, minute=0, second=0, microsecond=0) - dt.timedelta(days=29))
+    heures, t = [], dt.datetime(2026, 11, 5, 23, 0, tzinfo=dt.timezone.utc)
+    while t < fin:
+        loc = t.astimezone(ZURICH)
+        n = (loc.day * 7 + loc.hour * 5) % 9 if 7 <= loc.hour <= 22 else (1 if loc.hour == 23 and loc.day % 2 else 0)
+        if n:
+            heures.append({"heure": iso(t), "visites": n, "pages": n + (1 if loc.hour % 4 == 0 else 0)})
+        t += dt.timedelta(hours=1)
+    total = sum(h["visites"] for h in heures)
+
+    def repartir(parts):                  # le premier prend le reste
+        out, reste = [], total
+        for nom, p in parts[1:]:
+            v = max(1, round(total * p))
+            out.append({"nom": nom, "visites": v, "pages": v + v // 5})
+            reste -= v
+        return [{"nom": parts[0][0], "visites": reste, "pages": reste + reste // 4}] + out
+
+    sources = repartir([("", 0), ("t.me", .18), ("org.telegram.messenger", .05), ("www.google.ch", .08), ("l.instagram.com", .04),
+                        ("lematin.ch", .02), ("com.whatsapp", .01), ("duckduckgo.com", .005), ("www.bing.com", .005),
+                        ("un-site-au-nom-vraiment-tres-long-pour-voir-la-coupure.example.org", .03)])
+    return {
+        "etat": "ok", "debut": iso(debut), "fin": iso(fin), "echantillon": 1, "robots": False, "heures": heures,
+        "sources": sources + [{"nom": "vigie-lausanne.ch", "visites": 0, "pages": 37}],
+        "appareils": repartir([("mobile", 0), ("desktop", .14), ("tablet", .03)]),
+        "systemes": repartir([("iOS", 0), ("Android", .33), ("Windows", .08), ("Mac OS X", .05), ("Linux", .01), ("", .005)]),
+        "navigateurs": repartir([("Mobile Safari", 0), ("Chrome Mobile", .3), ("Chrome", .1), ("Samsung Internet", .04),
+                                 ("Firefox", .02), ("Instagram", .01), ("Edge", .01)]),
+        "pays": repartir([("CH", 0), ("FR", .06), ("DE", .01), ("IT", .01), ("US", .005), ("GB", .004), ("ES", .003),
+                          ("PT", .003), ("BE", .002), ("XX", .002)]),
+    }
+
+
+def attendu_visites(v: dict) -> dict:
+    """Ce que la page doit afficher : visites d'aujourd'hui, des 7 et des 30 derniers jours (jours de Lausanne)."""
+    par = {}
+    for h in v["heures"]:
+        j = dt.datetime.fromisoformat(h["heure"].replace("Z", "+00:00")).astimezone(ZURICH).date()
+        par[j] = par.get(j, 0) + h["visites"]
+    auj = dt.datetime.fromisoformat(v["fin"].replace("Z", "+00:00")).astimezone(ZURICH).date()
+    mobile = next(a["visites"] for a in v["appareils"] if a["nom"] == "mobile")
+    return {"auj": par.get(auj, 0), "sept": sum(n for j, n in par.items() if j >= auj - dt.timedelta(days=6)),
+            "trente": sum(par.values()), "mobile": round(100 * mobile / sum(a["visites"] for a in v["appareils"]))}
 
 
 FAUX_SUPABASE = """
@@ -101,6 +156,7 @@ window.supabase = { createClient() { return {
 CHEVAUCHEMENTS = """() => {
   const out = [];
   for (const el of document.querySelectorAll('[data-draw^="chart-"]')) {
+    if (el.closest('[hidden]')) continue;                 // partie masquée (visites pas branchées)
     const svg = el.querySelector('svg'); if (!svg) { out.push([el.dataset.draw, 'sans graphique']); continue; }
     const sb = svg.getBoundingClientRect();
     const t = [...svg.querySelectorAll('text')].filter((n) => n.textContent.trim()).map((n) => ({ s: n.textContent, b: n.getBoundingClientRect() }));
@@ -116,6 +172,15 @@ CHEVAUCHEMENTS = """() => {
   if (document.documentElement.scrollWidth > window.innerWidth + 1) out.push(['page', 'défilement horizontal']);
   return out;
 }"""
+
+
+# chiffres restés « — » (graphiques et chiffres des parties masquées exceptés)
+VIDES = "[...document.querySelectorAll('#tableau [data-draw]')].filter((e) => !e.closest('[hidden]') && e.textContent.trim() === '—').map((e) => e.dataset.draw)"
+
+
+def nombre(texte) -> str:
+    """« 1’234 », « 86 % » -> « 1234 », « 86 »."""
+    return re.sub(r"[\s’'%\u00a0\u202f]", "", texte or "")
 
 
 class Silencieux(http.server.SimpleHTTPRequestHandler):
@@ -196,13 +261,30 @@ async def main():
             check("#" not in page.url, f"{tag} : clé effacée de l'adresse")
             check(await page.evaluate("localStorage.getItem('vigie.tableau.cle')") == CLE, f"{tag} : clé gardée sur l'appareil")
             check(state["keys"] and state["keys"][-1] == CLE, f"{tag} : clé envoyée à la fonction")
-            empty = await page.evaluate("[...document.querySelectorAll('#tableau [data-draw]')].filter((e) => e.textContent.trim() === '—').map((e) => e.dataset.draw)")
+            empty = await page.evaluate(VIDES)
             check(not empty, f"{tag} : tous les chiffres remplis {empty}")
             expected = sum(r["n"] for r in state["data"]["totaux"] if r["src"] == "telegram")
-            shown = (await page.text_content("[data-draw='tg-messages']") or "").replace(" ", "").replace("’", "").replace(" ", "")
+            shown = nombre(await page.text_content("[data-draw='tg-messages']"))
             check(shown == str(expected), f"{tag} : total Telegram affiché ({shown} = {expected})")
-            check(await page.evaluate("document.querySelectorAll('[data-draw^=\"chart-\"] svg').length") == 6, f"{tag} : 6 graphiques")
+            check(await page.evaluate("document.querySelectorAll('[data-draw^=\"chart-\"] svg').length") == 13, f"{tag} : 13 graphiques (6 + 7 de visites)")
             check("direct" in (await page.text_content("#etat-texte") or "").lower(), f"{tag} : état « en direct »")
+            # visites de l'app : chiffres d'aujourd'hui, des 7 et des 30 derniers jours, part sur téléphone, en-tête
+            att = attendu_visites(state["data"]["visites"])
+            vu = {k: nombre(await page.text_content(f"#visites-contenu [data-draw='{d}']")) for k, d in
+                  (("auj", "v-auj"), ("sept", "v-7j"), ("trente", "v-30j"), ("mobile", "v-mobile"))}
+            check(vu == {k: str(v) for k, v in att.items()}, f"{tag} : visites affichées {vu} = {att}")
+            check(await page.get_attribute("#visites", "data-etat") == "ok" and await page.is_visible("#visites-resume")
+                  and nombre(await page.text_content("#visites-resume [data-draw='v-7j']")) == str(att["sept"]),
+                  f"{tag} : visites résumées en tête de page")
+            check("depuis le 6 novembre" in (await page.text_content("[data-draw='v-30j-sub']") or ""), f"{tag} : début du comptage indiqué")
+            noms = await page.eval_on_selector_all("[data-draw='chart-visites-sources'] text.vg-lbl", "els => els.map(e => e.textContent)")
+            check(noms[:2] == ["Accès direct", "Telegram"] and "Google" in noms and not any("vigie-lausanne" in n for n in noms)
+                  and noms[-1].endswith("autres sites") and any(n.endswith("…") for n in noms),
+                  f"{tag} : origines regroupées, nom long coupé, le site lui-même exclu {noms}")
+            appareils = await page.eval_on_selector_all("[data-draw='chart-visites-appareils'] text.vg-lbl", "els => els.map(e => e.textContent)")
+            check(appareils == ["Téléphone", "Ordinateur", "Tablette"], f"{tag} : appareils {appareils}")
+            pays = await page.eval_on_selector_all("[data-draw='chart-visites-pays'] text.vg-lbl", "els => els.map(e => e.textContent)")
+            check(pays[:2] == ["Suisse", "France"] and pays[-1].endswith("autres pays"), f"{tag} : pays en français {pays[:3]}")
             overlaps = await page.evaluate(CHEVAUCHEMENTS)
             check(not overlaps, f"{tag} : aucun texte qui en chevauche un autre {overlaps[:4]}")
             check(not errors, f"{tag} : aucune erreur JavaScript " + "; ".join(errors[:3]))
@@ -236,7 +318,33 @@ async def main():
         check(await page.evaluate("localStorage.getItem('vigie.tableau.cle')") is None, "clé refusée : clé oubliée sur l'appareil")
         await ctx.close()
 
-        # 5. accès depuis l'app : rien de visible sans clé, cinq appuis sur le titre de la vitesse apprise ouvrent la
+        # 5. visites de l'app pas branchées, refusées par Cloudflare, fonction pas encore à jour, aucune visite : un
+        #    message, le reste du tableau intact, rien de masqué compté comme vide
+        complet, state["status"] = state["data"], 200
+        for cas, visites_cas, attendu in (
+            ("absentes", {"etat": "absent"}, "CLOUDFLARE_ANALYTICS_TOKEN"),
+            ("refusées", {"etat": "erreur", "code": "jeton", "message": "Cloudflare refuse le jeton : il lui faut la permission « Account Analytics : Read »."}, "Account Analytics"),
+            ("fonction ancienne", None, "Bot Telegram"),
+            ("aucune visite", {**complet["visites"], "heures": []}, "Aucune visite"),
+        ):
+            state["data"] = {k: v for k, v in complet.items() if k != "visites"}
+            if visites_cas is not None:
+                state["data"]["visites"] = visites_cas
+            ctx, page, errors = await new_page(390)
+            await page.goto(url + "#cle=" + CLE)
+            await page.wait_for_selector("#tableau:not([hidden]) [data-draw='chart-carte'] svg", timeout=15000)
+            await page.wait_for_timeout(300)
+            msg = await page.text_content("[data-draw='visites-etat']") or ""
+            check(attendu in msg and await page.is_visible("[data-draw='visites-etat']"), f"visites {cas} : message « {msg[:70]}… »")
+            check(await page.is_hidden("#visites-contenu") and await page.is_hidden("#visites-resume"), f"visites {cas} : chiffres et graphiques masqués")
+            check(await page.evaluate("document.querySelectorAll('[data-draw^=\"chart-\"] svg').length") == 6, f"visites {cas} : les 6 autres graphiques")
+            empty = await page.evaluate(VIDES)
+            check(not empty and not await page.evaluate(CHEVAUCHEMENTS), f"visites {cas} : rien de vide ni de chevauché {empty}")
+            check(not errors, f"visites {cas} : aucune erreur JavaScript " + "; ".join(errors[:3]))
+            await ctx.close()
+        state["data"] = complet
+
+        # 6. accès depuis l'app : rien de visible sans clé, cinq appuis sur le titre de la vitesse apprise ouvrent la
         #    page ; avec une clé gardée sur l'appareil, un lien « Apprentissage » en bas de la légende
         ctx = await browser.new_context(viewport={"width": 390, "height": 844}, service_workers="block")
         await ctx.route(re.compile(r"^https?://(?!127\.0\.0\.1[:/])"), lambda r: r.abort())   # app hors ligne : rien ne sort

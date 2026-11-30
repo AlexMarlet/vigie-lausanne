@@ -85,6 +85,8 @@
       presence: d.presence.map((r) => ({ arret: r.stop_id, nom: nom(r.stop_id), source: r.src, le: r.at,
         depuis_premier: r.depuis_premier, depuis_dernier: r.depuis_dernier, signalements: r.n })),
       trace: net.trace,
+      // visites du site (Cloudflare Web Analytics) ; absentes d'une fonction « stats » pas encore mise à jour
+      visites: d.visites && d.visites.etat ? d.visites : { etat: "absent", code: "fonction" },
       genere: d.genere,
     };
   }
@@ -92,6 +94,7 @@
   for (const key of ["entrees", "jours", "telegram", "arrets", "lignes", "paires", "tendances", "confirmations", "presence", "trace"]) {
     dash.loader(key, { fn: ({ answer }) => answer[key] || [] });
   }
+  dash.loader("visites", { fn: ({ answer }) => answer.visites || { etat: "absent", code: "fonction" } });
 
   // ------------------------------------------------------------------ calculs
   const MODELE = { PRIOR: 30, PACE: 3, MIN_PACE: 1, MAX_PACE: 15 };   // core/vigie-core.js, CFG.move
@@ -654,6 +657,302 @@
       boxes.push(boite(lab.node()));
     }
   });
+
+  // ------------------------------------------------------------------ visites de l'app (Cloudflare Web Analytics)
+  // Agrégats lus par la fonction « stats » (supabase/functions/stats/visites.ts) : visites et pages vues par heure
+  // (UTC), origine, appareil, système, navigateur et pays, sur 30 jours. Jours et heures recalculés ici à l'heure de
+  // Lausanne ; « maintenant » est le moment de la lecture chez Cloudflare (v.fin).
+  const HOTE = "vigie-lausanne.ch";
+  const ZP = new Intl.DateTimeFormat("en-GB", { timeZone: "Europe/Zurich", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", hourCycle: "h23" });
+  const zurich = (t) => {
+    const p = {};
+    for (const x of ZP.formatToParts(new Date(t))) p[x.type] = x.value;
+    return { jour: p.year + "-" + p.month + "-" + p.day, heure: Number(p.hour) };
+  };
+  const decaler = (jour, n) => new Date(Date.parse(jour + "T12:00:00Z") + n * 86400000).toISOString().slice(0, 10);
+  const midi = (jour) => new Date(jour + "T12:00:00Z");
+  const nVisites = (n) => F.n.format(n) + " visite" + (n > 1 ? "s" : "");
+  const nPages = (n) => F.n.format(n) + " page" + (n > 1 ? "s" : "") + " vue" + (n > 1 ? "s" : "");
+  const pct = (p) => (p > 0 && p < 0.005 ? "< " + F.pct.format(0.01) : F.pct.format(p));
+
+  const SOURCES = [
+    [/(^|\.)t\.me$|telegram/, "Telegram"],
+    [/(^|\.)whatsapp\.(com|net)$|^wa\.me$|whatsapp/, "WhatsApp"],
+    [/instagram/, "Instagram"],
+    [/(^|\.)facebook\.com$|^fb\.(com|me)$|^com\.facebook\./, "Facebook"],
+    [/^mail\.google\.com$|^com\.google\.android\.gm$/, "Gmail"],
+    [/(^|\.)google\.[a-z.]+$|^com\.google\.android\.googlequicksearchbox$/, "Google"],
+    [/(^|\.)bing\.com$/, "Bing"],
+    [/(^|\.)duckduckgo\.com$/, "DuckDuckGo"],
+    [/(^|\.)ecosia\.org$/, "Ecosia"],
+    [/(^|\.)qwant\.com$/, "Qwant"],
+    [/(^|\.)yahoo\.com$/, "Yahoo"],
+    [/(^|\.)search\.brave\.com$/, "Brave Search"],
+    [/^t\.co$|(^|\.)x\.com$|(^|\.)twitter\.com$/, "X (Twitter)"],
+    [/(^|\.)tiktok\.com$|musically/, "TikTok"],
+    [/(^|\.)linkedin\.com$|^lnkd\.in$/, "LinkedIn"],
+    [/(^|\.)reddit\.com$/, "Reddit"],
+    [/(^|\.)snapchat\.com$/, "Snapchat"],
+    [/(^|\.)youtube\.com$|^youtu\.be$/, "YouTube"],
+    [/(^|\.)chatgpt\.com$|(^|\.)openai\.com$/, "ChatGPT"],
+    [/(^|\.)perplexity\.ai$/, "Perplexity"],
+  ];
+  const nomSource = (h) => {
+    h = String(h || "").trim().toLowerCase();
+    if (!h) return "Accès direct";
+    if (h === HOTE) return null;                       // d'une page du site à une autre : pas une visite
+    const s = SOURCES.find(([re]) => re.test(h));
+    return s ? s[1] : h.replace(/^www\./, "");
+  };
+  const APPAREILS = { mobile: "Téléphone", desktop: "Ordinateur", tablet: "Tablette" };
+  const nomAppareil = (a) => APPAREILS[String(a || "").trim().toLowerCase()] || "Autre";
+  const nomSysteme = (s) => {
+    s = String(s || "").trim();
+    if (!s) return "Inconnu";
+    if (/^mac ?os/i.test(s)) return "macOS";
+    if (/^chrome ?os/i.test(s)) return "ChromeOS";
+    if (/^ipados/i.test(s)) return "iPadOS";
+    if (/^ios$/i.test(s)) return "iOS";
+    return s;
+  };
+  const nomNavigateur = (b) => {
+    b = String(b || "").trim();
+    if (!b) return "Inconnu";
+    if (/samsung/i.test(b)) return "Samsung Internet";
+    if (/(safari|wkwebview)/i.test(b) && !/chrom/i.test(b)) return "Safari";
+    if (/^edge?\b|\bedg/i.test(b)) return "Edge";
+    if (/firefox/i.test(b)) return "Firefox";
+    if (/opera/i.test(b)) return "Opera";
+    if (/chrom|webview/i.test(b)) return "Chrome";
+    return b;
+  };
+  let REGIONS = null;
+  try { REGIONS = new Intl.DisplayNames(["fr"], { type: "region" }); } catch (e) { REGIONS = null; }
+  const nomPays = (c) => {
+    c = String(c || "").trim();
+    if (!c || /^(xx|t1|zz)$/i.test(c)) return "Inconnu";
+    if (/^[a-z]{2}$/i.test(c) && REGIONS) { try { return REGIONS.of(c.toUpperCase()) || c; } catch (e) { return c; } }
+    return c;
+  };
+
+  // regroupe par nom affiché, garde les lignes qui ont des visites, la queue repliée en une ligne « autres »
+  function repartition(lignes, nomDe, max, autres) {
+    const par = new Map();
+    for (const r of lignes || []) {
+      if (!(r.visites > 0)) continue;
+      const nom = nomDe(r.nom);
+      if (nom == null) continue;
+      const x = par.get(nom) || { nom, visites: 0, pages: 0, detail: [] };
+      x.visites += r.visites; x.pages += r.pages;
+      if (r.nom && !x.detail.includes(r.nom)) x.detail.push(r.nom);
+      par.set(nom, x);
+    }
+    const tri = [...par.values()].sort((a, b) => b.visites - a.visites || (a.nom < b.nom ? -1 : 1));
+    const total = d3.sum(tri, (r) => r.visites);
+    let out = tri;
+    if (tri.length > max) {
+      const reste = tri.slice(max - 1);
+      out = tri.slice(0, max - 1).concat([{ nom: autres(reste.length), visites: d3.sum(reste, (r) => r.visites),
+        pages: d3.sum(reste, (r) => r.pages), detail: reste.map((r) => r.nom), autres: true }]);
+    }
+    return out.map((r) => ({ ...r, part: total ? r.visites / total : 0 }));
+  }
+
+  const vOk = (v) => v && v.etat === "ok" && Array.isArray(v.heures);
+  dash.calc("v_jours", {
+    inputs: ["visites"],
+    fn: (v) => {
+      if (!vOk(v) || !v.heures.length) return [];
+      const par = new Map();
+      for (const h of v.heures) {
+        const j = zurich(h.heure).jour, x = par.get(j) || { visites: 0, pages: 0 };
+        x.visites += h.visites; x.pages += h.pages;
+        par.set(j, x);
+      }
+      const debut = zurich(v.debut).jour, auj = zurich(v.fin).jour;
+      let j = [...par.keys()].sort()[0];               // premier jour compté (Web Analytics activé en cours de route)
+      if (j < debut) j = debut;
+      const out = [];
+      for (let k = 0; k < 40 && j <= auj; k++, j = decaler(j, 1)) out.push({ jour: j, ...(par.get(j) || { visites: 0, pages: 0 }) });
+      return out;
+    },
+  });
+  dash.calc("v_totaux", {
+    inputs: ["v_jours", "visites"],
+    fn: (jours, v) => {
+      if (!jours.length) return [];
+      const auj = jours[jours.length - 1], semaine = jours.filter((r) => r.jour >= decaler(auj.jour, -6));
+      return [{ auj: auj.visites, auj_pages: auj.pages, sept: d3.sum(semaine, (r) => r.visites), sept_pages: d3.sum(semaine, (r) => r.pages),
+        trente: d3.sum(jours, (r) => r.visites), trente_pages: d3.sum(jours, (r) => r.pages), premier: jours[0].jour,
+        complet: jours[0].jour <= zurich(v.debut).jour, fin: v.fin, echantillon: v.echantillon || 1, robots: !!v.robots }];
+    },
+  });
+  dash.calc("v_heures", {
+    inputs: ["visites"],
+    fn: (v) => {
+      if (!vOk(v)) return [];
+      const out = d3.range(24).map((h) => ({ heure: h, visites: 0, pages: 0 }));
+      for (const h of v.heures) { const z = zurich(h.heure).heure; out[z].visites += h.visites; out[z].pages += h.pages; }
+      return out;
+    },
+  });
+  for (const [id, champ, nomDe, max, autres] of [
+    ["v_sources", "sources", nomSource, 8, (n) => n + " autres sites"],
+    ["v_appareils", "appareils", nomAppareil, 4, () => "Autres"],
+    ["v_systemes", "systemes", nomSysteme, 6, (n) => n + " autres"],
+    ["v_navigateurs", "navigateurs", nomNavigateur, 6, (n) => n + " autres"],
+    ["v_pays", "pays", nomPays, 8, (n) => n + " autres pays"],
+  ]) dash.calc(id, { inputs: ["visites"], fn: (v) => (vOk(v) ? repartition(v[champ], nomDe, max, autres) : []) });
+
+  // état de la partie (en premier : les graphiques se dessinent une fois la partie visible, à sa vraie largeur)
+  const MSG_VISITES = {
+    chargement: "Chargement…",
+    absent: "Pas encore branchées : il faut un jeton Cloudflare en lecture seule (secret CLOUDFLARE_ANALYTICS_TOKEN, voir le README), puis relancer le workflow Bot Telegram.",
+    fonction: "La fonction « stats » n'est pas encore à jour : relance le workflow Bot Telegram.",
+    vide: "Aucune visite comptée sur les 30 derniers jours pour l'instant.",
+  };
+  dash.draw("visites-etat", (el) => {
+    const d = dash.data("visites"), v = d.status === "ok" ? d.data : null;
+    let etat = d.status === "loading" ? "chargement" : v && v.etat ? v.etat : "erreur";
+    if (etat === "ok" && !(vOk(v) && d3.sum(v.heures, (h) => h.visites) > 0)) etat = "vide";
+    const sec = document.getElementById("visites");
+    sec.dataset.etat = etat;
+    sec.dataset.code = (v && v.code) || "";
+    document.getElementById("visites-contenu").hidden = etat !== "ok";
+    document.getElementById("visites-resume").hidden = etat !== "ok";
+    el.hidden = etat === "ok";
+    el.textContent = etat === "erreur" ? "Visites indisponibles : " + ((v && v.message) || "calcul impossible.") + " Le reste du tableau n'est pas touché."
+      : MSG_VISITES[v && v.code === "fonction" ? "fonction" : etat] || "";
+  });
+  const enLigne = () => document.getElementById("visites").dataset.etat === "ok";
+
+  const vt = (k) => (r) => r[0] && r[0][k];
+  texte("v-auj", "v_totaux", vt("auj"), F.n.format);
+  texte("v-auj-pages", "v_totaux", vt("auj_pages"), nPages);
+  texte("v-7j", "v_totaux", vt("sept"), F.n.format);
+  texte("v-7j-pages", "v_totaux", vt("sept_pages"), nPages);
+  texte("v-30j", "v_totaux", vt("trente"), F.n.format);
+  texte("v-maj", "v_totaux", vt("fin"), (v) => F.hm.format(new Date(v)));
+  dash.draw("v-30j-sub", (el) => {
+    const r = rows("v_totaux"), x = r && r[0];
+    el.textContent = !x ? "—" : nPages(x.trente_pages) + (x.complet ? "" : " · comptées depuis le " + F.jour.format(midi(x.premier)));
+  });
+  texte("v-mobile", "v_appareils", (r) => { const x = r.find((y) => y.nom === "Téléphone"); return x ? x.part : 0; }, pct);
+  dash.draw("v-mobile-sub", (el) => {
+    const r = rows("v_appareils");
+    if (!r) { el.textContent = "—"; return; }
+    const autres = r.filter((y) => y.nom !== "Téléphone").map((y) => y.nom.toLowerCase() + " : " + pct(y.part));
+    el.textContent = autres.length ? autres.join(" · ") : "toutes les visites des 30 derniers jours";
+  });
+  dash.draw("v-pic", (el) => {
+    const r = rows("v_heures"), p = r && d3.greatest(r, (x) => x.visites);
+    el.textContent = p && p.visites > 0 ? p.heure + " h – " + (p.heure + 1) + " h, " + nVisites(p.visites) : "—";
+  });
+  dash.draw("v-notes", (el) => {
+    const r = rows("v_totaux"), x = r && r[0], n = [];
+    if (x && x.echantillon > 1) n.push("Cloudflare n'a enregistré qu'une partie des chargements (environ 1 sur " + F.n.format(Math.round(x.echantillon)) + ") puis a multiplié : ce sont des estimations.");
+    if (x && x.robots) n.push("Cloudflare n'a pas pu écarter les robots : ils sont comptés.");
+    el.textContent = n.join(" ");
+    el.hidden = !n.length;
+  });
+
+  // colonnes d'une seule série (visites), une par jour ou par heure ; valeur au sommet de la plus haute
+  function colonnes(el, data, o) {
+    el.replaceChildren();
+    const W = el.clientWidth || 340, H = 200, haut = 22, bas = H - 30;
+    const svg = svgIn(el, H, o.label);
+    const yMax = d3.max(data, (r) => r.visites) || 1;
+    const y = d3.scaleLinear().domain([0, yMax]).nice().range([bas, haut]);
+    const ticks = y.ticks(Math.min(4, y.domain()[1])).filter(Number.isInteger);
+    const m = { l: textWidth(svg, ticks.map((t) => F.n.format(t))) + 10, r: 4 };
+    const x = d3.scaleBand().domain(data.map((r, i) => i)).range([m.l, W - m.r]).paddingInner(0.2).paddingOuter(0.1);
+    const bw = Math.min(24, x.bandwidth()), dx = (x.bandwidth() - bw) / 2, cx = (i) => x(i) + x.bandwidth() / 2;
+    svg.append("g").attr("class", "vg-grid").selectAll("line").data(ticks).join("line")
+      .attr("x1", m.l).attr("x2", W - m.r).attr("y1", (v) => y(v)).attr("y2", (v) => y(v));
+    svg.append("g").attr("class", "vg-axis").selectAll("text").data(ticks).join("text")
+      .attr("x", m.l - 6).attr("y", (v) => y(v)).attr("dy", "0.32em").attr("text-anchor", "end").text((v) => F.n.format(v));
+    svg.append("g").selectAll("path").data(data.map((r, i) => ({ r, i })).filter((p) => p.r.visites > 0)).join("path")
+      .style("fill", C.app()).attr("d", (p) => vbar(x(p.i) + dx, y(p.r.visites), bw, y(0) - y(p.r.visites), Math.min(4, bw / 2)));
+    svg.append("line").attr("class", "vg-base").attr("x1", m.l).attr("x2", W - m.r).attr("y1", y(0)).attr("y2", y(0));
+    // repères : tous si la place suffit, sinon un sur k, comptés depuis la fin (jours : aujourd'hui toujours nommé) ou
+    // le début (heures : 0 h) ; un repère au bord est poussé vers l'intérieur, et retiré s'il touche son voisin
+    const noms = data.map(o.etiquette), lw = textWidth(svg, noms);
+    const k = o.pas.find((p) => p * x.step() >= lw + 8) || data.length;
+    const ax = svg.append("g").attr("class", "vg-axis");
+    const poses = [], ordre = d3.range(data.length);
+    if (o.ancre === "fin") ordre.reverse();           // le repère d'ancrage est posé en premier : il reste
+    ordre.forEach((i, rang) => {
+      if (rang % k !== 0) return;
+      const t = ax.append("text").attr("y", H - 8).attr("text-anchor", "middle").text(noms[i]);
+      const w = t.node().getComputedTextLength(), c = Math.max(w / 2, Math.min(W - w / 2, cx(i)));
+      if (poses.some((p) => Math.abs(p.c - c) < (p.w + w) / 2 + 6)) { t.remove(); return; }
+      t.attr("x", c);
+      poses.push({ c, w });
+    });
+    // valeur de la colonne la plus haute, sans sortir du graphique ; en cas d'égalité : la plus récente (jours) ou la
+    // première (heures, comme la légende « heure la plus fréquentée »)
+    let top = -1;
+    data.forEach((r, i) => {
+      if (r.visites > 0 && (top < 0 || r.visites > data[top].visites || (o.ancre === "fin" && r.visites === data[top].visites))) top = i;
+    });
+    if (top >= 0) {
+      const t = svg.append("text").attr("class", "vg-lbl-strong").attr("y", y(data[top].visites) - 6).attr("text-anchor", "middle").text(F.n.format(data[top].visites));
+      const w = t.node().getComputedTextLength();
+      t.attr("x", Math.max(m.l + w / 2, Math.min(W - w / 2, cx(top))));
+    }
+    // survol : une colonne entière
+    svg.append("g").selectAll("rect").data(data.map((r, i) => ({ r, i }))).join("rect")
+      .attr("x", (p) => x(p.i) - (x.step() - x.bandwidth()) / 2).attr("width", x.step()).attr("y", 0).attr("height", bas)
+      .style("fill", "transparent")
+      .on("pointerenter pointermove", (ev, p) => VG_TIP.show(el, ev, o.bulle(p.r))).on("pointerleave", () => VG_TIP.hide(el));
+  }
+
+  // barres horizontales d'une seule série : visites et part, de la plus grande à la plus petite (« autres » en bas)
+  function barres1(el, id, label) {
+    if (!enLigne()) return el.replaceChildren();
+    const d = dash.data(id);
+    if (d.status !== "ok" || !d.data || !d.data.length) return vide(el, d.status);
+    el.replaceChildren();
+    const data = d.data, W = el.clientWidth || 340, bh = 18, gap = 8, H = data.length * (bh + gap) + 8;
+    const svg = svgIn(el, H, label);
+    const val = (r) => F.n.format(r.visites) + " · " + pct(r.part);
+    const m = { l: Math.min(W * 0.42, textWidth(svg, data.map((r) => r.nom)) + 10), r: textWidth(svg, data.map(val), "vg-lbl-strong") + 10 };
+    const x = d3.scaleLinear().domain([0, d3.max(data, (r) => r.visites) || 1]).range([m.l, W - m.r]);
+    const g = svg.append("g").selectAll("g").data(data).join("g").attr("transform", (r, i) => `translate(0,${i * (bh + gap) + 4})`);
+    g.append("text").attr("class", "vg-lbl").attr("x", m.l - 8).attr("y", bh / 2).attr("dy", "0.32em").attr("text-anchor", "end")
+      .text((r) => r.nom).each(function () {   // nom trop long : coupé avec « … »
+        let s = this.textContent;
+        while (this.getComputedTextLength() > m.l - 10 && s.length > 4) { s = s.slice(0, -1); this.textContent = s + "…"; }
+      });
+    g.append("path").style("fill", C.app()).attr("d", (r) => hbar(x(0), 0, Math.max(1, x(r.visites) - x(0)), bh, 4));
+    g.append("text").attr("class", "vg-lbl-strong").attr("x", (r) => x(r.visites) + 6).attr("y", bh / 2).attr("dy", "0.32em").text(val);
+    g.append("rect").attr("x", 0).attr("width", W).attr("y", -gap / 2).attr("height", bh + gap).style("fill", "transparent")
+      .on("pointerenter pointermove", (ev, r) => VG_TIP.show(el, ev, [[r.nom, "vg-tip-sub"], [nVisites(r.visites) + " (" + pct(r.part) + ")"], [nPages(r.pages)]]
+        .concat(r.detail.length > 1 || (r.detail.length === 1 && r.detail[0] !== r.nom) ? [[r.detail.slice(0, 5).join(", ") + (r.detail.length > 5 ? "…" : ""), "vg-tip-sub"]] : [])))
+      .on("pointerleave", () => VG_TIP.hide(el));
+  }
+
+  dash.draw("chart-visites-jours", (el) => {
+    if (!enLigne()) return el.replaceChildren();
+    const d = dash.data("v_jours");
+    if (d.status !== "ok" || !d.data || !d.data.length) return vide(el, d.status);
+    colonnes(el, d.data, { label: "Visites de l'app par jour", pas: [1, 2, 3, 7, 14], ancre: "fin",
+      etiquette: (r) => F.jourSem.format(midi(r.jour)),
+      bulle: (r) => [[F.jourSemLong.format(midi(r.jour)), "vg-tip-sub"], [nVisites(r.visites)], [nPages(r.pages)]] });
+  });
+  dash.draw("chart-visites-heures", (el) => {
+    if (!enLigne()) return el.replaceChildren();
+    const d = dash.data("v_heures");
+    if (d.status !== "ok" || !d.data || !d.data.length) return vide(el, d.status);
+    colonnes(el, d.data, { label: "Visites de l'app selon l'heure de la journée, sur 30 jours", pas: [1, 2, 3, 4, 6, 12], ancre: "debut",
+      etiquette: (r) => r.heure + " h",
+      bulle: (r) => [[r.heure + " h – " + (r.heure + 1) + " h", "vg-tip-sub"], [nVisites(r.visites)], ["en tout, sur les 30 derniers jours", "vg-tip-sub"]] });
+  });
+  dash.draw("chart-visites-sources", (el) => barres1(el, "v_sources", "D'où viennent les visites"));
+  dash.draw("chart-visites-appareils", (el) => barres1(el, "v_appareils", "Visites par type d'appareil"));
+  dash.draw("chart-visites-systemes", (el) => barres1(el, "v_systemes", "Visites par système"));
+  dash.draw("chart-visites-navigateurs", (el) => barres1(el, "v_navigateurs", "Visites par navigateur"));
+  dash.draw("chart-visites-pays", (el) => barres1(el, "v_pays", "Visites par pays"));
 
   // ------------------------------------------------------------------ accès privé
   const $ = (id) => document.getElementById(id);

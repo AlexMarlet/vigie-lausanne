@@ -90,7 +90,7 @@ Une ligne peu observée suit donc la moyenne du réseau. La légende de l'app af
 |---|---|
 | `web/` | L'app : gabarit HTML, service worker, manifest, icônes, page Confidentialité, en-têtes Cloudflare (`_headers`) ; page privée du tableau d'apprentissage (`apprentissage/`) |
 | `core/` | Moteur partagé : parseur de messages, confiance, sens, position estimée, vitesse apprise ; tests |
-| `supabase/` | Schéma de la base (`schema.sql`), tâches horaires : archive anonyme et apprentissage (`purge.sql`), tests ; bot Telegram (`functions/telegram/`), statistiques d'apprentissage (`functions/stats/`) |
+| `supabase/` | Schéma de la base (`schema.sql`), tâches horaires : archive anonyme et apprentissage (`purge.sql`), tests ; bot Telegram (`functions/telegram/`), statistiques d'apprentissage et visites du site (`functions/stats/`) |
 | `tools/` | Réseau tl depuis l'horaire officiel (`fetch_gtfs.py`, `build_network.py` → `reseau.json`), arrêts historiques et alias (`arrets.json`), construction du site (`build_app.py`), installation du bot (`bot_telegram.py`, `bot_bundle.mjs`), vérifications, état de l'hébergement (`hebergement.py`) |
 | `collector/` | Liste d'arrêts et de lignes partagée ; variante du bot avec un compte Telegram ordinaire (`collector.py`) |
 
@@ -272,7 +272,8 @@ permanence) : seulement pour un groupe où un bot n'est pas possible, et jamais 
 La fonction Supabase `stats` (déployée avec le bot) lit tout l'historique, archive anonyme comprise, dans une
 transaction en lecture seule, et ne rend que des agrégats : volumes par jour et par heure, arrêts, lignes, couples de
 contrôles qui servent à apprendre la vitesse, tendances apprises, durée jusqu'au « partis », confirmations. Elle exige
-une clé tirée du jeton du bot (HMAC « vigie-stats ») ; sans elle, 401.
+une clé tirée du jeton du bot (HMAC « vigie-stats ») ; sans elle, 401. Elle y ajoute les visites du site lues chez
+Cloudflare (voir *Visites de l'app* ci-dessous).
 
 Le workflow **Statistiques** (à la demande) l'appelle et chiffre le résultat pour un certificat donné (CMS, AES-256) :
 le journal, public, ne contient que le texte chiffré, lisible seulement avec la clé privée du destinataire. Mode
@@ -300,6 +301,28 @@ site) et se recalcule à chaque nouveau signalement (temps réel de la table `si
 - **Vérification** : après chaque déploiement, le même workflow ouvre la page en ligne avec la vraie clé et vérifie
   chargement, graphiques, mise en page et temps réel, sans rien écrire des statistiques dans le journal.
 
+#### Visites de l'app (Cloudflare Web Analytics)
+
+La dernière partie du tableau montre les visites des 30 derniers jours : aujourd'hui, 7 et 30 jours, par jour, par
+heure, origine (Telegram, Google, accès direct…), type d'appareil, système, navigateur et pays. Cloudflare les compte
+sans cookie et ne compte pas les personnes : une visite est une ouverture de l'app depuis l'extérieur (lien, recherche,
+icône de l'écran d'accueil). La fonction `stats` les lit dans l'API GraphQL de Cloudflare
+(`supabase/functions/stats/visites.ts`, au plus une fois toutes les 5 minutes) ; rien n'est stocké. Les robots
+reconnus par Cloudflare sont écartés, et les tests automatiques (`smoke_test.py`, page Apprentissage) ne chargent pas
+le compteur.
+
+Pour les brancher, une fois :
+
+1. Cloudflare → User settings → API credentials → API tokens → *Create token* → *Start from scratch* → *Start with an
+   Account policy* ; dans la recherche des permissions, **Account Analytics**, cocher *Read* (rien d'autre) ;
+   *Continue to summary* → *Create Token* ; copier le jeton (affiché une seule fois).
+2. GitHub → Settings → Secrets and variables → Actions → *New repository secret* : `CLOUDFLARE_ANALYTICS_TOKEN`.
+   `CLOUDFLARE_ACCOUNT_ID` existe déjà (hébergement).
+3. Actions → **Bot Telegram** → *Run workflow* : il donne le jeton à la fonction et vérifie que Cloudflare l'accepte
+   (annotation « Statistiques de visite »).
+
+Sans jeton, la partie l'indique et le reste du tableau ne change pas.
+
 ## Tests
 
 | Commande | Vérifie |
@@ -308,10 +331,11 @@ site) et se recalcule à chaque nouveau signalement (temps réel de la table `si
 | `node core/test-bot.mjs` | bot Telegram : signalements tirés des messages, réponses « partis », suites (« ils montent dans le 8 »), questions et hors-sujet, sens approché, deux arrêts dans un message, empreintes, autres groupes, groupe de test, messages privés, relais des signalements de l'app (jamais relus, texte, quoi publier) |
 | `npx deno@2.9.6 run --allow-env --allow-net --allow-read --node-modules-dir=none tools/test_suites.ts` | mémoire des suites du bot sur un vrai PostgreSQL : table, lecture, mise à jour, rien au-delà de 30 min (`SUPABASE_DB_URL`, après `node tools/bot_bundle.mjs`) |
 | `npx deno@2.9.6 run --allow-env --allow-net --allow-read --node-modules-dir=none tools/test_relais.ts` | relais des signalements de l'app sur un vrai PostgreSQL : déclencheur (seulement pour l'app), publication, regroupement, « plus là » (rien dans le groupe), jamais deux fois, erreurs de Telegram (après `test_schema.py`) |
+| `npx deno@2.9.6 run --node-modules-dir=none tools/test_visites.ts` | visites du site lues chez Cloudflare (faux Cloudflare, sans réseau) : minuit à Lausanne, requête, mise en forme, jeton refusé, filtre des robots refusé, erreurs, délai, résultat gardé 5 minutes |
 | `python3 collector/test_parser.py` | la version Python du parseur donne les mêmes résultats |
 | `python3 tools/test_network.py` | extraction du réseau sur un petit GTFS fabriqué (sens, branches, courses partielles, fusion d'arrêts) |
 | `python3 supabase/test_schema.py` | mise à jour depuis l'ancien schéma, règles d'accès, anti-spam, sens, archive anonyme, apprentissage, sur un vrai PostgreSQL |
-| `python3 tools/test_tableau.py` | page Apprentissage dans Chromium, données fictives : accès privé, lien personnel, chiffres et graphiques, mise en page du téléphone à l'ordinateur, mise à jour en temps réel, clé refusée (après `python3 tools/build_app.py`) |
+| `python3 tools/test_tableau.py` | page Apprentissage dans Chromium, données fictives : accès privé, lien personnel, chiffres et graphiques, mise en page du téléphone à l'ordinateur, mise à jour en temps réel, clé refusée, visites de l'app (chiffres, graphiques, messages sans jeton ou si Cloudflare refuse) (après `python3 tools/build_app.py`) |
 
 La CI (`.github/workflows/ci.yml`) les lance à chaque push, avec une base PostgreSQL 17 jetable.
 

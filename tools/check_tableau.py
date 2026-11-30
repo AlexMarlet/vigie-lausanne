@@ -6,7 +6,8 @@ Lancé par .github/workflows/tableau.yml. Le journal est public : ce test n'écr
 réussies ou non, jamais un chiffre des statistiques ni la clé (masquée par GitHub de toute façon).
 Vérifie : statistiques chargées depuis le site (CORS et clé acceptés par la fonction « stats »), clé effacée de
 l'adresse, chiffres et 6 graphiques remplis, aucun texte qui en chevauche un autre, temps réel branché,
-aucune erreur JavaScript.
+aucune erreur JavaScript ; visites de l'app (Cloudflare) : 7 graphiques de plus si elles sont branchées, simple
+avertissement si elles ne le sont pas encore, erreur si Cloudflare refuse (sans recopier de chiffre).
 """
 import asyncio
 import os
@@ -57,10 +58,21 @@ async def main(url: str, key: str):
         check("cle=" not in page.url, "clé effacée de la barre d'adresse")
         if loaded:
             await page.wait_for_timeout(500)
-            empty = await page.evaluate("[...document.querySelectorAll('#tableau [data-draw]')].filter((e) => e.textContent.trim() === '—').length")
+            empty = await page.evaluate("[...document.querySelectorAll('#tableau [data-draw]')].filter((e) => !e.closest('[hidden]') && e.textContent.trim() === '—').length")
             check(empty == 0, f"tous les chiffres remplis ({empty} vide{'s' if empty > 1 else ''})")
+            # visites de l'app : « ok », « absent » (pas encore de jeton Cloudflare), « vide », « erreur » (code seul)
+            etat = await page.get_attribute("#visites", "data-etat") or "?"
+            code = await page.get_attribute("#visites", "data-code") or ""
+            if etat == "absent":
+                check(False, "visites de l'app pas encore branchées" + (" (fonction « stats » pas encore à jour)" if code == "fonction"
+                      else " (secret CLOUDFLARE_ANALYTICS_TOKEN, puis workflow Bot Telegram)"), warn_only=True)
+            elif etat == "vide":
+                check(False, "visites de l'app : aucune visite comptée sur 30 jours", warn_only=True)
+            else:
+                check(etat == "ok", "visites de l'app lues chez Cloudflare" + ("" if etat == "ok" else f" (état {etat}, {code or 'sans code'})"))
             charts = await page.evaluate("document.querySelectorAll('[data-draw^=\"chart-\"] svg').length")
-            check(charts == 6, f"6 graphiques dessinés ({charts})")
+            attendus = 13 if etat == "ok" else 6
+            check(charts == attendus, f"{attendus} graphiques dessinés ({charts})")
             overlaps = await page.evaluate(chev)
             check(not overlaps, f"aucun texte qui en chevauche un autre ({len(overlaps)})")
             live = False

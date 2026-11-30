@@ -36,6 +36,7 @@
     <header class="vg-head" id="resume">
       <h1>Apprentissage de Vigie</h1>
       <p class="vg-takeaway">En <b data-draw="tg-heures">—</b> heures dans le groupe Telegram, le bot a compris <b data-draw="tg-messages">—</b> signalements. La vitesse des contrôleurs s'apprend de <b data-draw="res-paires">—</b> déplacements observés, qui comptent pour <b data-draw="res-part">—</b> de l'estimation ; le reste vient de l'hypothèse de départ.</p>
+      <p id="visites-resume" hidden>Visites de l'app : <b data-draw="v-auj">—</b> aujourd'hui, <b data-draw="v-7j">—</b> ces 7 derniers jours. <a href="#visites">Détail des visites</a></p>
       <p class="vg-meta etat" id="etat"><span class="etat-point" aria-hidden="true"></span><span id="etat-texte">Chargement…</span></p>
     </header>
 
@@ -176,6 +177,73 @@
       <p class="vg-note">Durée d'un contrôle jusqu'au « partis » au même arrêt : <b data-draw="presence-n">—</b> cas via Telegram jusqu'ici<span data-draw="presence-avis"></span>.</p>
     </section>
 
+    <section class="vg-section" id="visites" data-etat="chargement">
+      <h2>Visites de l'app</h2>
+      <p>Comptées par Cloudflare, sans cookie et sans suivre les personnes. Une visite, c'est une ouverture de l'app : depuis un lien, une recherche ou l'icône de l'écran d'accueil. Quelqu'un qui l'ouvre trois fois compte pour trois visites. Les pages vues comptent en plus les rechargements et la page Confidentialité.</p>
+      <p class="vg-note" data-draw="visites-etat" role="status">Chargement…</p>
+      <div class="vg-pile" id="visites-contenu" hidden>
+        <div class="vg-tiles">
+          <div class="vg-tile">
+            <div class="vg-tile-label">Visites aujourd'hui</div>
+            <div class="vg-tile-value" data-draw="v-auj">—</div>
+            <div class="vg-tile-sub" data-draw="v-auj-pages">—</div>
+          </div>
+          <div class="vg-tile">
+            <div class="vg-tile-label">Visites, 7 derniers jours</div>
+            <div class="vg-tile-value" data-draw="v-7j">—</div>
+            <div class="vg-tile-sub" data-draw="v-7j-pages">—</div>
+          </div>
+          <div class="vg-tile">
+            <div class="vg-tile-label">Visites, 30 derniers jours</div>
+            <div class="vg-tile-value" data-draw="v-30j">—</div>
+            <div class="vg-tile-sub" data-draw="v-30j-sub">—</div>
+          </div>
+          <div class="vg-tile">
+            <div class="vg-tile-label">Sur téléphone</div>
+            <div class="vg-tile-value" data-draw="v-mobile">—</div>
+            <div class="vg-tile-sub" data-draw="v-mobile-sub">—</div>
+          </div>
+        </div>
+        <p class="vg-note" data-draw="v-notes" hidden></p>
+
+        <figure class="vg-fig" id="fig-visites-jours">
+          <h3>Visites par jour</h3>
+          <div class="vg-chart" data-draw="chart-visites-jours"></div>
+          <p class="vg-cap">Jours de Lausanne, de minuit à minuit ; aujourd'hui jusqu'à <span data-draw="v-maj">—</span>. Cloudflare a quelques minutes de retard.</p>
+        </figure>
+
+        <div class="vg-duo">
+          <figure class="vg-fig" id="fig-visites-sources">
+            <h3>D'où viennent les visites</h3>
+            <div class="vg-chart" data-draw="chart-visites-sources"></div>
+            <p class="vg-cap">« Accès direct » : l'icône de l'écran d'accueil, un favori, l'adresse tapée, ou un lien ouvert depuis une app qui ne dit pas d'où il vient (souvent Telegram sur iPhone).</p>
+          </figure>
+          <figure class="vg-fig" id="fig-visites-appareils">
+            <h3>Sur quel appareil</h3>
+            <div class="vg-chart" data-draw="chart-visites-appareils"></div>
+          </figure>
+          <figure class="vg-fig" id="fig-visites-systemes">
+            <h3>Système</h3>
+            <div class="vg-chart" data-draw="chart-visites-systemes"></div>
+          </figure>
+          <figure class="vg-fig" id="fig-visites-navigateurs">
+            <h3>Navigateur</h3>
+            <div class="vg-chart" data-draw="chart-visites-navigateurs"></div>
+          </figure>
+          <figure class="vg-fig" id="fig-visites-pays">
+            <h3>Pays</h3>
+            <div class="vg-chart" data-draw="chart-visites-pays"></div>
+            <p class="vg-cap">Pays de la connexion, vu par Cloudflare.</p>
+          </figure>
+          <figure class="vg-fig" id="fig-visites-heures">
+            <h3>À quelle heure</h3>
+            <div class="vg-chart" data-draw="chart-visites-heures"></div>
+            <p class="vg-cap">Visites des 30 derniers jours selon l'heure de Lausanne. Heure la plus fréquentée : <span data-draw="v-pic">—</span>.</p>
+          </figure>
+        </div>
+      </div>
+    </section>
+
     <details class="vg-details" id="limites">
       <summary>Définitions et limites de ces chiffres</summary>
       <ul>
@@ -185,6 +253,7 @@
         <li>Le LEB n'est reconnu que depuis le 11 novembre : ses contrôles n'apparaissent qu'à partir de cette date.</li>
         <li>Le modèle n'apprend que la vitesse des contrôleurs. Les arrêts, lignes et heures montrés ici sont observés, mais l'estimation ne s'en sert pas encore.</li>
         <li>La page se met à jour seule à chaque nouveau signalement, et au moins toutes les 5 minutes tant qu'elle est ouverte.</li>
+        <li>Visites de l'app : chiffres de Cloudflare Web Analytics, relus au plus toutes les 5 minutes. Cloudflare ne compte pas les personnes et écarte les robots qu'il reconnaît. Les tests automatiques du site ne sont pas comptés, cette page non plus. Le comptage a commencé le 30 novembre 2026.</li>
       </ul>
     </details>
 

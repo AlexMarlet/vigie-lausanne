@@ -65,6 +65,12 @@ button { font: inherit; }
 .vg-head { display: grid; gap: var(--gap-sm); }
 .vg-meta, .vg-note, .vg-cap { color: var(--ink-2); font-size: var(--fs-cap); }
 .vg-section { display: grid; gap: var(--gap-md); min-width: 0; }
+.vg-pile { display: grid; gap: var(--gap-md); min-width: 0; }
+/* deux graphiques côte à côte quand la place le permet (tablette, ordinateur), l'un sous l'autre sur téléphone */
+.vg-duo { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr)); gap: var(--gap-md); min-width: 0; }
+.vg-duo > .vg-fig { align-content: start; }
+#visites-resume { color: var(--ink-2); }
+#visites-resume b { color: var(--ink); }
 .vg-tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: var(--gap-sm); }
 .vg-tiles:empty { display: none; }
 .vg-tile { background: var(--surface); border: 1px solid var(--hair); border-radius: var(--radius); padding: 12px 16px; display: grid; gap: var(--gap-xs); align-content: start; min-width: 0; }

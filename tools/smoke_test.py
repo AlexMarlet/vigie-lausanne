@@ -24,9 +24,12 @@ from playwright.async_api import async_playwright
 ANDROID_UA = ("Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) "
               "Chrome/141.0.0.0 Mobile Safari/537.36")
 HEBERGEURS = {"github.com": "GitHub Pages", "cloudflare": "Cloudflare Pages"}   # en-tête « Server » de la réponse
-# statistiques de visite de Cloudflare (Web Analytics), si elles sont activées : bloquées par la politique de
-# sécurité de la page privée Apprentissage, ce qui est voulu ; ce n'est pas une erreur de l'app
+# statistiques de visite de Cloudflare (Web Analytics) : ce test ne doit pas compter comme une visite (il se présente
+# comme un vrai téléphone Android, Cloudflare ne le prendrait pas pour un robot). Le navigateur de test ne trouve donc
+# pas les serveurs du compteur ; leur script est aussi bloqué, voulu, par la politique de sécurité de la page privée
+# Apprentissage. Les erreurs de chargement qui en découlent ne sont pas des erreurs de l'app.
 CLOUDFLARE_STATS = ("cloudflareinsights.com", "/cdn-cgi/rum")
+NE_PAS_COMPTER = "--host-resolver-rules=MAP static.cloudflareinsights.com ~NOTFOUND, MAP cloudflareinsights.com ~NOTFOUND"
 results = []
 LABELS = []
 
@@ -113,7 +116,7 @@ async def main(url):
         # profil persistant : un contexte « navigation privée » n'est jamais installable
         ctx = await p.chromium.launch_persistent_context(
             tempfile.mkdtemp(), viewport={"width": 390, "height": 844}, user_agent=ANDROID_UA,
-            is_mobile=True, has_touch=True, locale="fr-CH")
+            is_mobile=True, has_touch=True, locale="fr-CH", args=[NE_PAS_COMPTER])
         page = ctx.pages[0] if ctx.pages else await ctx.new_page()
         errors = []
         # base pas encore mise à jour : l'app lit d'abord le sens et les tendances puis se replie (erreurs HTTP attendues)
