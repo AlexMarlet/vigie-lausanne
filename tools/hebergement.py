@@ -19,6 +19,7 @@ import re
 import shutil
 import subprocess
 import sys
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -180,6 +181,7 @@ def main():
                    "inconnu (lecture impossible)" if statut_ds is None else "désactivé")
     dire(f"| DNSSEC | {etat_dnssec} |")
     cds_actif = False
+    ds_reg, cles = [], []
     if shutil.which("dig") and ns:
         ds_reg, ttl, cles, cds, suppression, debut = dnssec_detail(ns)
         cds_actif = bool(cds) and not suppression
@@ -221,8 +223,9 @@ def main():
         dire(f"| Version de l'app (site / copie) | `{v_site}` / `{v_copie}` · {meme} |")
     # Les lignes ci-dessus passent par des résolveurs qui gardent les adresses en cache (jusqu'à 1 h après un
     # changement). Celle-ci demande l'adresse au serveur DNS du domaine : c'est ce que voit un nouveau visiteur.
-    cache = None
-    if ns and shutil.which("dig") and shutil.which("curl"):
+    cache, d_statut = None, None
+    sans_cache = bool(ns) and bool(shutil.which("dig")) and bool(shutil.which("curl"))
+    if sans_cache:
         d_ip, d_statut, d_servi, _ = direct(f"https://{DOMAINE}/", ns[0])
         w_ip, w_statut, _, w_lieu = direct(f"https://www.{DOMAINE}/", ns[0])
         h_ip, h_statut, _, h_lieu = direct(f"http://{DOMAINE}/", ns[0])
@@ -298,9 +301,31 @@ def main():
         dire("```")
     print(f"::notice title=Étape suivante::{suite}", flush=True)
 
+    # Surveillance (toutes les 6 h) : le run échoue, et GitHub envoie un e-mail, si le site ne répond plus ou si
+    # DNSSEC est revenu sans correspondre aux serveurs DNS du domaine.
+    alertes = []
+    site_ok = statut == 200 or d_statut == 200
+    if not site_ok:
+        time.sleep(30)                         # une coupure de quelques secondes ne doit réveiller personne
+        site_ok = http(f"https://{DOMAINE}/")[0] == 200 or (sans_cache and direct(f"https://{DOMAINE}/", ns[0])[1] == 200)
+    if not site_ok:
+        alertes.append(f"le site https://{DOMAINE}/ ne répond plus (deux essais à 30 s d'intervalle)")
+    if casse or (ds_reg and not cles):
+        alertes.append("DNSSEC est revenu au registre .ch sans correspondre aux serveurs DNS du domaine : le domaine "
+                       "ne répond plus pour une partie des visiteurs (et des e-mails). Désactive DNSSEC tout de suite "
+                       "chez Infomaniak (page du domaine → Options → DNSSEC)")
+    if alertes:
+        dire()
+        dire("## ⚠️ Alerte")
+        for a in alertes:
+            dire(f"- {a}")
+            print(f"::error title=Vigie : alerte hébergement::{a}", flush=True)
+
     if os.environ.get("GITHUB_STEP_SUMMARY"):
         with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as f:
             f.write("\n".join(sortie) + "\n")
+    if alertes:
+        sys.exit(1)
 
 
 if __name__ == "__main__":

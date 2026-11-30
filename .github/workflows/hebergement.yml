@@ -1,12 +1,17 @@
 name: Hébergement
 
-# Où en est le passage de GitHub Pages à Cloudflare Pages, en lecture seule (tools/hebergement.py) :
-# serveurs DNS, DNSSEC, enregistrements, hébergeur qui répond, redirections, copie Cloudflare, étape suivante.
+# État de l'hébergement, en lecture seule (tools/hebergement.py) : serveurs DNS, DNSSEC, enregistrements, hébergeur
+# qui répond (avec et sans cache DNS), redirections, copie Cloudflare, étape suivante.
 # Actions → Hébergement → Run workflow, puis ouvrir le run : le résumé s'affiche en bas de la page.
+# Surveillance : il tourne aussi tout seul toutes les 6 heures. Si le site ne répond plus, ou si DNSSEC revient au
+# registre sans correspondre aux serveurs DNS du domaine, le run échoue : GitHub envoie alors un e-mail à l'adresse de
+# notification du compte (github.com/settings/notifications), et le résumé du run dit quoi faire.
 # Tant que le DNS est chez Infomaniak, la zone à importer dans Cloudflare est jointe au run (« zone-cloudflare »).
 
 on:
   workflow_dispatch:
+  schedule:
+    - cron: "17 */6 * * *"   # 01:17, 07:17, 13:17 et 19:17 en Suisse (heure d'hiver)
 
 permissions:
   contents: read
