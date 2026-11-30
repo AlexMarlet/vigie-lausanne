@@ -101,6 +101,29 @@ def dig_lignes(serveur, fqdn, type_, garder=None):
             and ligne.split()[3] == (garder or type_)]
 
 
+def direct(url, serveur):
+    """Ce que reçoit un nouveau visiteur, sans aucun cache DNS : l'adresse vient du serveur DNS du domaine lui-même,
+    puis une requête sur cette adresse, sans suivre les redirections. → (adresse, statut HTTP, hébergeur, redirection) ;
+    adresse None si le serveur ne donne pas d'adresse (CNAME vers l'extérieur, par exemple)."""
+    morceaux = urllib.parse.urlsplit(url)
+    hote, port = morceaux.hostname, 443 if morceaux.scheme == "https" else 80
+    ips = [ligne.split()[4] for ligne in dig_lignes(serveur, hote + ".", "A")]
+    if not ips:
+        return None, None, None, None
+    try:
+        entetes = subprocess.run(["curl", "-sS", "-o", "/dev/null", "-D", "-", "--max-time", "20", "-A", UA,
+                                  "--resolve", f"{hote}:{port}:{ips[0]}", url],
+                                 capture_output=True, text=True, timeout=30).stdout
+    except (OSError, subprocess.SubprocessError):
+        return ips[0], None, None, None
+    statut = re.search(r"^HTTP/\S+ (\d{3})", entetes, re.M)
+    nom = re.search(r"^server:\s*(.+?)\s*$", entetes, re.M | re.I)
+    lieu = re.search(r"^location:\s*(\S+)", entetes, re.M | re.I)
+    nom = nom.group(1).lower() if nom else ""
+    return (ips[0], int(statut.group(1)) if statut else None, HEBERGEURS.get(nom, nom or "?"),
+            lieu.group(1) if lieu else None)
+
+
 def zone_cloudflare(serveur):
     """Lignes de la zone au format BIND, lues sur le serveur qui fait autorité (valeurs exactes, TXT longs compris).
     A, AAAA et CNAME sont marqués « DNS only » : ils pointent encore vers GitHub jusqu'à la bascule."""
@@ -196,7 +219,31 @@ def main():
     if v_site and v_copie:
         meme = "✓ même version" if v_site == v_copie else "≠ versions différentes (relance Déploiement)"
         dire(f"| Version de l'app (site / copie) | `{v_site}` / `{v_copie}` · {meme} |")
+    # Les lignes ci-dessus passent par des résolveurs qui gardent les adresses en cache (jusqu'à 1 h après un
+    # changement). Celle-ci demande l'adresse au serveur DNS du domaine : c'est ce que voit un nouveau visiteur.
+    cache = None
+    if ns and shutil.which("dig") and shutil.which("curl"):
+        d_ip, d_statut, d_servi, _ = direct(f"https://{DOMAINE}/", ns[0])
+        w_ip, w_statut, _, w_lieu = direct(f"https://www.{DOMAINE}/", ns[0])
+        h_ip, h_statut, _, h_lieu = direct(f"http://{DOMAINE}/", ns[0])
+        morceaux = [f"site : {'HTTP ' + str(d_statut) + ' · servi par **' + str(d_servi) + '**' if d_statut else '✗ pas de réponse'} ({d_ip})"
+                    if d_ip else "site : pas d'adresse"]
+        if w_ip:
+            www_direct = bool(w_lieu) and urllib.parse.urlsplit(w_lieu).hostname == DOMAINE
+            morceaux.append(f"www : {'✓ renvoie vers ' + DOMAINE if www_direct else '✗ ' + (f'HTTP {w_statut}' if w_statut else 'pas de réponse')}")
+            www_ok = www_direct
+        if h_ip:
+            https_direct = bool(h_lieu) and h_lieu.startswith("https://")
+            morceaux.append(f"http → https : {'✓' if https_direct else '✗ ' + (f'HTTP {h_statut}' if h_statut else 'pas de réponse')}")
+            https_ok = https_direct
+        dire(f"| Sans cache (adresses de `{ns[0]}`) | {' · '.join(morceaux)} |")
+        if d_statut and d_servi != servi:
+            cache, servi = servi, d_servi
     dire()
+    if cache:
+        dire(f"Changement en cours : les nouveaux visiteurs arrivent chez **{servi}**, ceux dont le résolveur garde encore "
+             f"l'ancienne adresse chez **{cache}** (une heure au plus).")
+        dire()
 
     if casse:
         suite = ("⚠️ Le domaine ne répond plus : DNSSEC est encore actif alors que les serveurs DNS ont changé. "
