@@ -123,7 +123,7 @@ def visites(fin: dt.datetime) -> dict:
                         ("lematin.ch", .02), ("com.whatsapp", .01), ("duckduckgo.com", .005), ("www.bing.com", .005),
                         ("un-site-au-nom-vraiment-tres-long-pour-voir-la-coupure.example.org", .03)])
     return {
-        "etat": "ok", "debut": iso(debut), "fin": iso(fin), "echantillon": 1, "robots": False, "heures": heures,
+        "etat": "ok", "debut": iso(debut), "fin": iso(fin), "echantillon": 1, "robots": False, "tronque": False, "heures": heures,
         "sources": sources + [{"nom": "vigie-lausanne.ch", "visites": 0, "pages": 37}],
         "appareils": repartir([("mobile", 0), ("desktop", .14), ("tablet", .03)]),
         "systemes": repartir([("iOS", 0), ("Android", .33), ("Windows", .08), ("Mac OS X", .05), ("Linux", .01), ("", .005)]),

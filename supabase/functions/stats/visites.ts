@@ -1,7 +1,9 @@
 // Vigie — visites du site (Cloudflare Web Analytics) pour le tableau Apprentissage, lues à la demande dans l'API
 // GraphQL de Cloudflare avec un jeton en lecture seule (permission « Account Analytics : Read »), jamais stockées.
 // Agrégats seulement, sur les 30 derniers jours (de minuit, heure de Zurich, à maintenant) : par heure, origine,
-// type d'appareil, système, navigateur et pays. Cloudflare ne compte pas les personnes (ni cookie ni empreinte) :
+// type d'appareil, système, navigateur et pays. Une requête par jour : sur un jour, Cloudflare compte chaque
+// chargement ; sur 30 jours d'un coup, il n'en garde qu'environ 1 sur 10 (échantillonnage adaptatif) et multiplie,
+// ce qui rend faux les petits chiffres d'un petit site. Cloudflare ne compte pas les personnes (ni cookie ni empreinte) :
 // une visite est une page ouverte depuis l'extérieur du site (lien, recherche, icône de l'écran d'accueil), une page
 // vue est tout chargement. Les robots reconnus par Cloudflare sont écartés (bot: 0).
 // Pour comparer avec le tableau de bord de Cloudflare, qui montre par défaut les 24 dernières heures, robots compris,
@@ -33,8 +35,9 @@ export type Visites =
     etat: "ok";
     debut: string; // minuit à Zurich, il y a 29 jours
     fin: string; // moment de la lecture
-    echantillon: number; // 1 : tout est compté ; 10 : Cloudflare a compté 1 chargement sur 10 et multiplié
+    echantillon: number; // 1 : tout est compté ; 10 : Cloudflare a gardé 1 chargement sur 10 et multiplié (jour très chargé)
     robots: boolean; // true : le filtre des robots a été refusé, ils sont comptés
+    tronque: boolean; // true : un jour avait plus de lignes que Cloudflare n'en rend (LIMITE), chiffres incomplets
     heures: Heure[];
     sources: Ligne[];
     appareils: Ligne[];
@@ -51,15 +54,11 @@ export type Options = {
   delaiMs?: number;
 };
 
-// une requête, six regroupements : [nom dans la réponse, dimension de Cloudflare, nombre de lignes au plus]
-const GROUPES: [string, string, number][] = [
-  ["heures", "datetimeHour", 1000],
-  ["sources", "refererHost", 500],
-  ["appareils", "deviceType", 50],
-  ["systemes", "userAgentOS", 100],
-  ["navigateurs", "userAgentBrowser", 100],
-  ["pays", "countryName", 300],
-];
+// chaque jour, une ligne par heure et par combinaison d'origine, appareil, système, navigateur et pays ; les totaux par
+// heure, origine, appareil… sont faits ici
+const DIMS = ["datetimeHour", "refererHost", "deviceType", "userAgentOS", "userAgentBrowser", "countryName"];
+export const LIMITE = 10_000; // lignes au plus par jour (le maximum de Cloudflare)
+const JOURS_PAR_REQUETE = 10; // 3 requêtes en même temps, de 10 jours chacune
 
 export const COMPARAISON_MS = 24 * 3_600_000;
 /** Adresses du site dans Cloudflare : le domaine, www, la copie technique sur pages.dev et ses aperçus. */
@@ -93,20 +92,29 @@ export function minuitZurich(t: Date, jours = 0): Date {
 
 const iso = (t: Date) => t.toISOString().replace(/\.\d{3}Z$/, "Z");
 
-/** Texte de la requête GraphQL (valeurs fixes ou tirées des secrets, jamais de la requête HTTP reçue). */
-export function requete(compte: string, debut: Date, fin: Date, robots: boolean): string {
-  const filtre = `{ datetime_geq: ${JSON.stringify(iso(debut))}, datetime_leq: ${JSON.stringify(iso(fin))}, ` +
-    `requestHost: ${JSON.stringify(HOTE)}${robots ? "" : ", bot: 0"} }`;
-  const parties = GROUPES.map(([nom, dim, n]) =>
-    `${nom}: rumPageloadEventsAdaptiveGroups(filter: ${filtre}, limit: ${n}, orderBy: [count_DESC]) ` +
-    `{ count sum { visits } avg { sampleInterval } dimensions { ${dim} } }`
+/** Les 30 jours de Lausanne, de minuit à minuit, le dernier jusqu'à `fin`. */
+export function tranches(fin: Date): [Date, Date][] {
+  const out: [Date, Date][] = [];
+  for (let k = JOURS - 1; k >= 0; k--) out.push([minuitZurich(fin, k), k === 0 ? fin : minuitZurich(fin, k - 1)]);
+  return out;
+}
+
+/** Texte d'une requête GraphQL : un jour par nœud (j0, j1…), plus la comparaison sur 24 h si demandée. Valeurs fixes ou
+ *  tirées des secrets, jamais de la requête HTTP reçue. */
+export function requete(compte: string, jours: [Date, Date][], fin: Date, robots: boolean, comparaison: boolean): string {
+  const parties = jours.map(([a, b], i) =>
+    `j${i}: rumPageloadEventsAdaptiveGroups(filter: { datetime_geq: ${JSON.stringify(iso(a))}, datetime_lt: ${JSON.stringify(iso(b))}, ` +
+    `requestHost: ${JSON.stringify(HOTE)}${robots ? "" : ", bot: 0"} }, limit: ${LIMITE}, orderBy: [count_DESC]) ` +
+    `{ count sum { visits } avg { sampleInterval } dimensions { ${DIMS.join(" ")} } }`
   );
   // comparaison : 24 dernières heures, sans filtre (tout le compte), par adresse et robot ou non
-  parties.push(
-    `ecarts: rumPageloadEventsAdaptiveGroups(filter: { datetime_geq: ${JSON.stringify(iso(new Date(fin.getTime() - COMPARAISON_MS)))}, ` +
-      `datetime_leq: ${JSON.stringify(iso(fin))} }, limit: 1000, orderBy: [count_DESC]) ` +
-      `{ count sum { visits } dimensions { requestHost${robots ? "" : " bot"} } }`,
-  );
+  if (comparaison) {
+    parties.push(
+      `ecarts: rumPageloadEventsAdaptiveGroups(filter: { datetime_geq: ${JSON.stringify(iso(new Date(fin.getTime() - COMPARAISON_MS)))}, ` +
+        `datetime_leq: ${JSON.stringify(iso(fin))} }, limit: 1000, orderBy: [count_DESC]) ` +
+        `{ count sum { visits } dimensions { requestHost${robots ? "" : " bot"} } }`,
+    );
+  }
   return `query { viewer { accounts(filter: { accountTag: ${JSON.stringify(compte)} }) { ${parties.join(" ")} } } }`;
 }
 
@@ -223,33 +231,50 @@ export async function lireVisites(o: Options): Promise<Visites> {
   }
   const f = o.fetch ?? fetch, delai = o.delaiMs ?? 10_000;
   const fin = o.maintenant ?? new Date();
-  const debut = minuitZurich(fin, JOURS - 1);
+  const jours = tranches(fin);
+  const paquets: [Date, Date][][] = [];
+  for (let i = 0; i < jours.length; i += JOURS_PAR_REQUETE) paquets.push(jours.slice(i, i + JOURS_PAR_REQUETE));
+  const lire = (robots: boolean) =>
+    Promise.all(paquets.map((p, i) => interroger(f, jeton, requete(compte, p, fin, robots, i === paquets.length - 1), delai)));
   let robots = false;
-  let r = await interroger(f, jeton, requete(compte, debut, fin, false), delai);
-  if (!r.ok && r.erreurs?.some((m) => /\bbot\b/i.test(m))) {   // filtre des robots refusé : sans lui, et on le dit
+  let rs = await lire(false);
+  if (rs.some((r) => !r.ok && r.erreurs?.some((m) => /\bbot\b/i.test(m)))) {   // filtre des robots refusé : sans lui, et on le dit
     robots = true;
-    r = await interroger(f, jeton, requete(compte, debut, fin, true), delai);
+    rs = await lire(true);
   }
-  if (!r.ok) return { etat: "erreur", code: r.code, message: r.message };
+  const echec = rs.find((r) => !r.ok);
+  if (echec && !echec.ok) return { etat: "erreur", code: echec.code, message: echec.message };
 
-  const heures = groupes(r.compte, "heures")
-    .map((g) => ({ heure: String(g?.dimensions?.datetimeHour ?? ""), visites: nombre(g?.sum?.visits), pages: nombre(g?.count) }))
+  const rows: Groupe[] = [];
+  let tronque = false;
+  for (const r of rs) {
+    if (!r.ok) continue;
+    for (const [nom, val] of Object.entries(r.compte)) {
+      if (!/^j\d+$/.test(nom) || !Array.isArray(val)) continue;
+      rows.push(...val as Groupe[]);
+      if (val.length >= LIMITE) tronque = true;
+    }
+  }
+  const dernier = rs[rs.length - 1];
+  const heures = lignes(rows, "datetimeHour")
+    .map((l) => ({ heure: l.nom, visites: l.visites, pages: l.pages }))
     .filter((h) => !Number.isNaN(Date.parse(h.heure)))
     .sort((a, b) => Date.parse(a.heure) - Date.parse(b.heure));
-  const echantillon = groupes(r.compte, "heures").reduce((m, g) => Math.max(m, nombre(g?.avg?.sampleInterval)), 1);
+  const echantillon = rows.reduce((m, g) => Math.max(m, nombre(g?.avg?.sampleInterval)), 1);
   return {
     etat: "ok",
-    debut: iso(debut),
+    debut: iso(jours[0][0]),
     fin: iso(fin),
     echantillon: Math.round(echantillon * 10) / 10,
     robots,
+    tronque,
     heures,
-    sources: lignes(groupes(r.compte, "sources"), "refererHost"),
-    appareils: lignes(groupes(r.compte, "appareils"), "deviceType"),
-    systemes: lignes(groupes(r.compte, "systemes"), "userAgentOS"),
-    navigateurs: lignes(groupes(r.compte, "navigateurs"), "userAgentBrowser"),
-    pays: lignes(groupes(r.compte, "pays"), "countryName"),
-    comparaison: comparer(groupes(r.compte, "ecarts"), fin, !robots),
+    sources: lignes(rows, "refererHost"),
+    appareils: lignes(rows, "deviceType"),
+    systemes: lignes(rows, "userAgentOS"),
+    navigateurs: lignes(rows, "userAgentBrowser"),
+    pays: lignes(rows, "countryName"),
+    comparaison: comparer(dernier && dernier.ok ? groupes(dernier.compte, "ecarts") : [], fin, !robots),
   };
 }
 

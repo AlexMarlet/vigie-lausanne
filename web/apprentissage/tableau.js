@@ -784,7 +784,7 @@
       const auj = jours[jours.length - 1], semaine = jours.filter((r) => r.jour >= decaler(auj.jour, -6));
       return [{ auj: auj.visites, auj_pages: auj.pages, sept: d3.sum(semaine, (r) => r.visites), sept_pages: d3.sum(semaine, (r) => r.pages),
         trente: d3.sum(jours, (r) => r.visites), trente_pages: d3.sum(jours, (r) => r.pages), premier: jours[0].jour,
-        complet: jours[0].jour <= zurich(v.debut).jour, fin: v.fin, echantillon: v.echantillon || 1, robots: !!v.robots }];
+        complet: jours[0].jour <= zurich(v.debut).jour, fin: v.fin, echantillon: v.echantillon || 1, robots: !!v.robots, tronque: !!v.tronque }];
     },
   });
   dash.calc("v_heures", {
@@ -858,6 +858,7 @@
         "les chiffres avancent par paquets de " + k + " et restent approximatifs.");
     }
     if (x && x.robots) n.push("Cloudflare n'a pas pu écarter les robots : ils sont comptés.");
+    if (x && x.tronque) n.push("Un jour avait plus de détails que Cloudflare n'en rend : certains chiffres sont incomplets.");
     el.textContent = n.join(" ");
     el.hidden = !n.length;
   });

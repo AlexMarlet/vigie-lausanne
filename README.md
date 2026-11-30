@@ -307,7 +307,9 @@ La dernière partie du tableau montre les visites des 30 derniers jours : aujour
 heure, origine (Telegram, Google, accès direct…), type d'appareil, système, navigateur et pays. Cloudflare les compte
 sans cookie et ne compte pas les personnes : une visite est une ouverture de l'app depuis l'extérieur (lien, recherche,
 icône de l'écran d'accueil). La fonction `stats` les lit dans l'API GraphQL de Cloudflare
-(`supabase/functions/stats/visites.ts`, au plus une fois toutes les 5 minutes) ; rien n'est stocké. Les robots
+(`supabase/functions/stats/visites.ts`, au plus une fois toutes les 5 minutes) ; rien n'est stocké. Elle demande un
+jour à la fois : sur un jour, Cloudflare compte chaque chargement, alors que sur 30 jours d'un coup il n'en garde
+qu'environ 1 sur 10 et multiplie, ce qui fausse les petits chiffres. Les robots
 reconnus par Cloudflare sont écartés, et les tests automatiques (`smoke_test.py`, page Apprentissage) ne chargent pas
 le compteur.
 
