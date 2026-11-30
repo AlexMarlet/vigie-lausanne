@@ -323,6 +323,12 @@ Pour les brancher, une fois :
 
 Sans jeton, la partie l'indique et le reste du tableau ne change pas.
 
+Les chiffres diffèrent de ceux du tableau de bord Cloudflare, qui montre par défaut les 24 dernières heures, robots
+compris, pour toutes les adresses du site (dont la copie technique vigie-lausanne.pages.dev). La partie se termine donc
+par une comparaison sur ces 24 heures : ce que Cloudflare affiche, ce que Vigie garde, les robots et les autres
+adresses écartés. Dans Cloudflare, les filtres *Exclude Bots : Yes* et *Host : vigie-lausanne.ch* donnent les chiffres de
+Vigie.
+
 ## Tests
 
 | Commande | Vérifie |

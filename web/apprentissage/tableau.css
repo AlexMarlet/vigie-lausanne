@@ -71,6 +71,7 @@ button { font: inherit; }
 .vg-duo > .vg-fig { align-content: start; }
 #visites-resume { color: var(--ink-2); }
 #visites-resume b { color: var(--ink); }
+.vg-insecable { white-space: nowrap; }
 .vg-tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: var(--gap-sm); }
 .vg-tiles:empty { display: none; }
 .vg-tile { background: var(--surface); border: 1px solid var(--hair); border-radius: var(--radius); padding: 12px 16px; display: grid; gap: var(--gap-xs); align-content: start; min-width: 0; }

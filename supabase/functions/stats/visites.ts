@@ -4,6 +4,9 @@
 // type d'appareil, système, navigateur et pays. Cloudflare ne compte pas les personnes (ni cookie ni empreinte) :
 // une visite est une page ouverte depuis l'extérieur du site (lien, recherche, icône de l'écran d'accueil), une page
 // vue est tout chargement. Les robots reconnus par Cloudflare sont écartés (bot: 0).
+// Pour comparer avec le tableau de bord de Cloudflare, qui montre par défaut les 24 dernières heures, robots compris,
+// pour toutes les adresses du site : « comparaison » sépare, sur ces 24 heures, ce que Vigie garde, les robots et les
+// autres adresses (vigie-lausanne.pages.dev, la copie technique, et ses aperçus).
 // Importé par index.ts ; testé par tools/test_visites.ts ; vérifié au déploiement par tools/visites_cloudflare.ts.
 
 export const HOTE = "vigie-lausanne.ch";
@@ -13,6 +16,16 @@ const API = "https://api.cloudflare.com/client/v4/graphql";
 
 export type Ligne = { nom: string; visites: number; pages: number };
 export type Heure = { heure: string; visites: number; pages: number };
+export type Total = { visites: number; pages: number };
+// 24 dernières heures : site = vigie + robots + autres
+export type Comparaison = {
+  debut: string;
+  fin: string;
+  site: Total; // toutes les adresses du site, robots compris : l'affichage par défaut de Cloudflare
+  vigie: Total; // ce que Vigie garde : vigie-lausanne.ch, sans les robots
+  robots: Total | null; // robots sur vigie-lausanne.ch (null : Cloudflare n'a pas su dire qui en est un)
+  autres: Ligne[]; // autres adresses du site, robots compris
+};
 export type Visites =
   | { etat: "absent" }
   | { etat: "erreur"; code: string; message: string }
@@ -28,6 +41,7 @@ export type Visites =
     systemes: Ligne[];
     navigateurs: Ligne[];
     pays: Ligne[];
+    comparaison: Comparaison;
   };
 export type Options = {
   jeton: string;
@@ -46,6 +60,11 @@ const GROUPES: [string, string, number][] = [
   ["navigateurs", "userAgentBrowser", 100],
   ["pays", "countryName", 300],
 ];
+
+export const COMPARAISON_MS = 24 * 3_600_000;
+/** Adresses du site dans Cloudflare : le domaine, www, la copie technique sur pages.dev et ses aperçus. */
+export const duSite = (h: string) =>
+  h === HOTE || h === "www." + HOTE || h === "vigie-lausanne.pages.dev" || h.endsWith(".vigie-lausanne.pages.dev");
 
 const MSG_JETON = "Cloudflare refuse le jeton : il lui faut la permission « Account Analytics : Read » sur le compte du " +
   "site (secret CLOUDFLARE_ANALYTICS_TOKEN, puis workflow Bot Telegram).";
@@ -81,6 +100,12 @@ export function requete(compte: string, debut: Date, fin: Date, robots: boolean)
   const parties = GROUPES.map(([nom, dim, n]) =>
     `${nom}: rumPageloadEventsAdaptiveGroups(filter: ${filtre}, limit: ${n}, orderBy: [count_DESC]) ` +
     `{ count sum { visits } avg { sampleInterval } dimensions { ${dim} } }`
+  );
+  // comparaison : 24 dernières heures, sans filtre (tout le compte), par adresse et robot ou non
+  parties.push(
+    `ecarts: rumPageloadEventsAdaptiveGroups(filter: { datetime_geq: ${JSON.stringify(iso(new Date(fin.getTime() - COMPARAISON_MS)))}, ` +
+      `datetime_leq: ${JSON.stringify(iso(fin))} }, limit: 1000, orderBy: [count_DESC]) ` +
+      `{ count sum { visits } dimensions { requestHost${robots ? "" : " bot"} } }`,
   );
   return `query { viewer { accounts(filter: { accountTag: ${JSON.stringify(compte)} }) { ${parties.join(" ")} } } }`;
 }
@@ -155,6 +180,39 @@ function lignes(rows: Groupe[], dim: string): Ligne[] {
   return [...par.values()].sort((a, b) => b.visites - a.visites || b.pages - a.pages || (a.nom < b.nom ? -1 : a.nom > b.nom ? 1 : 0));
 }
 
+/** Sur 24 heures : ce que Vigie garde, les robots, les autres adresses du site ; les autres sites du compte sont ignorés. */
+export function comparer(rows: Groupe[], fin: Date, avecRobots: boolean): Comparaison {
+  const site = { visites: 0, pages: 0 }, vigie = { visites: 0, pages: 0 }, robots = { visites: 0, pages: 0 };
+  const autres = new Map<string, Ligne>();
+  for (const r of rows) {
+    const h = String(r?.dimensions?.requestHost ?? "").trim().toLowerCase();
+    if (!duSite(h)) continue;
+    const v = nombre(r?.sum?.visits), p = nombre(r?.count);
+    site.visites += v;
+    site.pages += p;
+    if (h !== HOTE) {
+      const x = autres.get(h) ?? { nom: h, visites: 0, pages: 0 };
+      x.visites += v;
+      x.pages += p;
+      autres.set(h, x);
+    } else if (avecRobots && Number(r?.dimensions?.bot ?? 0) === 1) {
+      robots.visites += v;
+      robots.pages += p;
+    } else {
+      vigie.visites += v;
+      vigie.pages += p;
+    }
+  }
+  return {
+    debut: iso(new Date(fin.getTime() - COMPARAISON_MS)),
+    fin: iso(fin),
+    site,
+    vigie,
+    robots: avecRobots ? robots : null,
+    autres: [...autres.values()].sort((a, b) => b.visites - a.visites || b.pages - a.pages || (a.nom < b.nom ? -1 : 1)),
+  };
+}
+
 /** Les visites des 30 derniers jours ; ne lève jamais d'exception (état « erreur » à la place). */
 export async function lireVisites(o: Options): Promise<Visites> {
   const jeton = (o.jeton ?? "").trim(), compte = (o.compte ?? "").trim().toLowerCase();
@@ -191,6 +249,7 @@ export async function lireVisites(o: Options): Promise<Visites> {
     systemes: lignes(groupes(r.compte, "systemes"), "userAgentOS"),
     navigateurs: lignes(groupes(r.compte, "navigateurs"), "userAgentBrowser"),
     pays: lignes(groupes(r.compte, "pays"), "countryName"),
+    comparaison: comparer(groupes(r.compte, "ecarts"), fin, !robots),
   };
 }
 

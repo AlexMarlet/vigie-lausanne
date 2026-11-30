@@ -803,6 +803,8 @@
     ["v_navigateurs", "navigateurs", nomNavigateur, 6, (n) => n + " autres"],
     ["v_pays", "pays", nomPays, 8, (n) => n + " autres pays"],
   ]) dash.calc(id, { inputs: ["visites"], fn: (v) => (vOk(v) ? repartition(v[champ], nomDe, max, autres) : []) });
+  // les 24 dernières heures comme les montre Cloudflare par défaut : site = Vigie + robots + autres adresses
+  dash.calc("v_comparaison", { inputs: ["visites"], fn: (v) => (vOk(v) && v.comparaison && v.comparaison.site ? [v.comparaison] : []) });
 
   // état de la partie (en premier : les graphiques se dessinent une fois la partie visible, à sa vraie largeur)
   const MSG_VISITES = {
@@ -858,6 +860,30 @@
     if (x && x.robots) n.push("Cloudflare n'a pas pu écarter les robots : ils sont comptés.");
     el.textContent = n.join(" ");
     el.hidden = !n.length;
+  });
+
+  const vp = (t) => nVisites(t.visites) + " (" + nPages(t.pages) + ")";
+  const nomAdresse = (h) => (h === "vigie-lausanne.pages.dev" ? h + ", la copie technique"
+    : /\.vigie-lausanne\.pages\.dev$/.test(h) ? "des aperçus de la copie technique" : h);
+  dash.draw("v-comparaison", (el) => {
+    const r = rows("v_comparaison"), c = r && r[0];
+    document.getElementById("fig-visites-cloudflare").hidden = !c;    // fonction « stats » plus ancienne : rien à comparer
+    if (!c) { el.textContent = "—"; return; }
+    let t = "Sur les 24 dernières heures, Cloudflare compte " + vp(c.site) + " pour tout le site";
+    if (c.site.visites === c.vigie.visites && c.site.pages === c.vigie.pages) {
+      t += ", exactement comme Vigie.";
+    } else {
+      const ecarts = [];
+      if (c.robots && (c.robots.visites || c.robots.pages)) ecarts.push(vp(c.robots) + " de robots");
+      if (c.autres.length) {
+        const autres = { visites: d3.sum(c.autres, (x) => x.visites), pages: d3.sum(c.autres, (x) => x.pages) };
+        const noms = [...new Set(c.autres.map((x) => nomAdresse(x.nom)))];
+        ecarts.push(vp(autres) + " sur " + noms.slice(0, 3).join(", ") + (noms.length > 3 ? "…" : ""));
+      }
+      t += ". Vigie en garde " + vp(c.vigie) + (ecarts.length ? " : il écarte " + ecarts.join(" et ") + "." : ".");
+      if (!c.robots) t += " Cloudflare n'a pas su séparer les robots.";
+    }
+    el.textContent = t;
   });
 
   // colonnes d'une seule série (visites), une par jour ou par heure ; valeur au sommet de la plus haute

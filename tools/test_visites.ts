@@ -1,9 +1,9 @@
 // Visites du site pour le tableau Apprentissage (supabase/functions/stats/visites.ts), avec un faux Cloudflare :
 // minuit à Zurich (heure d'été, d'hiver, jours de changement), texte de la requête GraphQL, lecture et mise en forme
-// de la réponse, jeton refusé, compte mal formé, filtre des robots refusé, erreurs, délai dépassé, résultat gardé
+// de la réponse, comparaison avec l'affichage par défaut de Cloudflare (24 h, robots et autres adresses), jeton refusé, compte mal formé, filtre des robots refusé, erreurs, délai dépassé, résultat gardé
 // 5 minutes (pas une erreur). Aucun appel réseau. Lancé par la CI :
 //   npx deno@2.9.6 run --node-modules-dir=none tools/test_visites.ts
-import { HOTE, lireVisites, minuitZurich, oublierVisites, requete, visitesEnCache } from "../supabase/functions/stats/visites.ts";
+import { duSite, HOTE, lireVisites, minuitZurich, oublierVisites, requete, visitesEnCache } from "../supabase/functions/stats/visites.ts";
 
 let ok = 0, bad = 0;
 const check = (cond: boolean, m: string) => {
@@ -35,7 +35,11 @@ for (const [nom, dim] of [["heures", "datetimeHour"], ["sources", "refererHost"]
   check(new RegExp(`${nom}: rumPageloadEventsAdaptiveGroups\\(.*?\\) \\{ count sum \\{ visits \\} avg \\{ sampleInterval \\} dimensions \\{ ${dim} \\} \\}`).test(q),
     `requête : ${nom} par ${dim}`);
 }
+check(/ecarts: rumPageloadEventsAdaptiveGroups\(filter: \{ datetime_geq: "2026-11-29T18:52:07Z", datetime_leq: "2026-11-30T18:52:07Z" \}, limit: 1000, orderBy: \[count_DESC\]\) \{ count sum \{ visits \} dimensions \{ requestHost bot \} \}/.test(q),
+  "requête : comparaison sur les 24 dernières heures, sans filtre, par adresse et robot");
 check(!requete(COMPTE, new Date(), new Date(), true).includes("bot"), "requête sans le filtre des robots, si Cloudflare le refuse");
+check(duSite(HOTE) && duSite("www." + HOTE) && duSite("vigie-lausanne.pages.dev") && duSite("e4c740c.vigie-lausanne.pages.dev") &&
+  !duSite("autre-site.ch") && !duSite("faux-vigie-lausanne.pages.dev"), "adresses du site : domaine, www, copie technique et aperçus");
 
 // ---------------------------------------------------------------- faux Cloudflare
 type Appel = { url: string; init: RequestInit; query: string };
@@ -68,6 +72,13 @@ const DONNEES = {
         systemes: [g({ userAgentOS: "iOS" }, 5, 6), g({ userAgentOS: "Android" }, 2, 3), g({ userAgentOS: "Windows" }, 1, 2)],
         navigateurs: [g({ userAgentBrowser: "Mobile Safari" }, 5, 6), g({ userAgentBrowser: "Chrome Mobile" }, 3, 5)],
         pays: [g({ countryName: "CH" }, 7, 10), g({ countryName: "FR" }, 1, 1)],
+        ecarts: [
+          g({ requestHost: "vigie-lausanne.ch", bot: 0 as unknown as string }, 8, 12),
+          g({ requestHost: "vigie-lausanne.ch", bot: 1 as unknown as string }, 2, 3),
+          g({ requestHost: "vigie-lausanne.pages.dev", bot: 0 as unknown as string }, 3, 3),
+          g({ requestHost: "e4c740c.vigie-lausanne.pages.dev", bot: 1 as unknown as string }, 1, 1),
+          g({ requestHost: "autre-site.example", bot: 0 as unknown as string }, 50, 60),
+        ],
       }],
     },
   },
@@ -104,6 +115,13 @@ const opts = (f: typeof fetch, extra: Record<string, unknown> = {}) => ({ jeton:
     check(eq(v.sources.map((x) => x.nom), ["", "t.me", "vigie-lausanne.ch"]), "sources : de la plus fréquente à la moins fréquente");
     check(eq(v.appareils[0], { nom: "mobile", visites: 7, pages: 9 }), "appareils");
     check(v.systemes.length === 3 && v.navigateurs.length === 2 && v.pays[0].nom === "CH", "systèmes, navigateurs, pays");
+    const c = v.comparaison;
+    check(c.debut === "2026-11-29T18:52:00Z" && c.fin === "2026-11-30T18:52:00Z", "comparaison : les 24 dernières heures");
+    check(eq(c.site, { visites: 14, pages: 19 }), "comparaison : tout le site, robots compris, sans l'autre site du compte");
+    check(eq(c.vigie, { visites: 8, pages: 12 }) && eq(c.robots, { visites: 2, pages: 3 }), "comparaison : ce que Vigie garde, les robots écartés");
+    check(eq(c.autres.map((x) => [x.nom, x.visites]), [["vigie-lausanne.pages.dev", 3], ["e4c740c.vigie-lausanne.pages.dev", 1]]),
+      "comparaison : autres adresses du site");
+    check(c.site.visites === c.vigie.visites + (c.robots?.visites ?? 0) + c.autres.reduce((n, x) => n + x.visites, 0), "comparaison : site = Vigie + robots + autres");
   }
 }
 
@@ -122,6 +140,7 @@ const opts = (f: typeof fetch, extra: Record<string, unknown> = {}) => ({ jeton:
   const v = await lireVisites(opts(f));
   check(appels.length === 2 && appels[0].query.includes("bot: 0") && !appels[1].query.includes("bot"), "filtre des robots refusé : nouvel essai sans lui");
   check(v.etat === "ok" && v.robots === true, "… et la réponse le dit");
+  check(v.etat === "ok" && v.comparaison.robots === null && v.comparaison.vigie.visites === 10, "… et la comparaison ne sépare plus les robots");
 }
 
 // erreurs

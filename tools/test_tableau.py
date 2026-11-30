@@ -131,6 +131,10 @@ def visites(fin: dt.datetime) -> dict:
                                  ("Firefox", .02), ("Instagram", .01), ("Edge", .01)]),
         "pays": repartir([("CH", 0), ("FR", .06), ("DE", .01), ("IT", .01), ("US", .005), ("GB", .004), ("ES", .003),
                           ("PT", .003), ("BE", .002), ("XX", .002)]),
+        "comparaison": {"debut": iso(fin - dt.timedelta(hours=24)), "fin": iso(fin),
+                        "site": {"visites": 40, "pages": 55}, "vigie": {"visites": 20, "pages": 25},
+                        "robots": {"visites": 10, "pages": 20},
+                        "autres": [{"nom": "vigie-lausanne.pages.dev", "visites": 10, "pages": 10}]},
     }
 
 
@@ -288,6 +292,10 @@ async def main():
             check(appareils == ["Téléphone", "Ordinateur", "Tablette"], f"{tag} : appareils {appareils}")
             pays = await page.eval_on_selector_all("[data-draw='chart-visites-pays'] text.vg-lbl", "els => els.map(e => e.textContent)")
             check(pays[:2] == ["Suisse", "France"] and pays[-1].endswith("autres pays"), f"{tag} : pays en français {pays[:3]}")
+            comp = await page.text_content("[data-draw='v-comparaison']") or ""
+            check(await page.is_visible("#fig-visites-cloudflare") and "Cloudflare compte 40 visites (55 pages vues)" in comp
+                  and "Vigie en garde 20 visites (25 pages vues)" in comp and "10 visites (20 pages vues) de robots" in comp
+                  and "vigie-lausanne.pages.dev, la copie technique" in comp, f"{tag} : comparaison avec Cloudflare « {comp[:60]}… »")
             overlaps = await page.evaluate(CHEVAUCHEMENTS)
             check(not overlaps, f"{tag} : aucun texte qui en chevauche un autre {overlaps[:4]}")
             check(not errors, f"{tag} : aucune erreur JavaScript " + "; ".join(errors[:3]))
@@ -324,6 +332,15 @@ async def main():
         # 5. visites de l'app pas branchées, refusées par Cloudflare, fonction pas encore à jour, aucune visite : un
         #    message, le reste du tableau intact, rien de masqué compté comme vide
         complet, state["status"] = state["data"], 200
+        # fonction « stats » plus ancienne que la page : visites sans comparaison, qui se cache sans laisser de vide
+        state["data"] = {**complet, "visites": {k: v for k, v in complet["visites"].items() if k != "comparaison"}}
+        ctx, page, errors = await new_page(390)
+        await page.goto(url + "#cle=" + CLE)
+        await page.wait_for_selector("[data-draw='chart-visites-pays'] svg", timeout=15000)
+        empty = await page.evaluate(VIDES)
+        check(await page.is_hidden("#fig-visites-cloudflare") and await page.is_visible("#visites-contenu") and not empty and not errors,
+              f"visites sans comparaison : partie masquée, rien de vide {empty}")
+        await ctx.close()
         for cas, visites_cas, attendu in (
             ("absentes", {"etat": "absent"}, "CLOUDFLARE_ANALYTICS_TOKEN"),
             ("refusées", {"etat": "erreur", "code": "jeton", "message": "Cloudflare refuse le jeton : il lui faut la permission « Account Analytics : Read »."}, "Account Analytics"),
