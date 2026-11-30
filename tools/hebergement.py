@@ -207,7 +207,7 @@ def main():
     if autres:
         dire(f"| Autres entrées | {' · '.join(autres)} |")
 
-    statut, servi, _, _ = http(f"https://{DOMAINE}/")
+    statut, servi, _, accueil = http(f"https://{DOMAINE}/")
     _, _, www_fin, _ = http(f"https://www.{DOMAINE}/")
     _, _, http_fin, _ = http(f"http://{DOMAINE}/")
     www_ok = bool(www_fin) and urllib.parse.urlsplit(www_fin).hostname == DOMAINE
@@ -221,6 +221,10 @@ def main():
     if v_site and v_copie:
         meme = "✓ même version" if v_site == v_copie else "≠ versions différentes (relance Déploiement)"
         dire(f"| Version de l'app (site / copie) | `{v_site}` / `{v_copie}` · {meme} |")
+    if statut == 200 and servi == "Cloudflare":
+        # Web Analytics : Cloudflare ajoute son code de comptage (beacon) dans la page d'accueil quand il est activé
+        compteur = b"cloudflareinsights.com" in accueil or b"/cdn-cgi/rum" in accueil
+        dire(f"| Statistiques de visite (Web Analytics) | {'✓ code de comptage présent dans la page' if compteur else '✗ pas de code de comptage dans la page (Workers & Pages → vigie-lausanne → Metrics → Web Analytics)'} |")
     # Les lignes ci-dessus passent par des résolveurs qui gardent les adresses en cache (jusqu'à 1 h après un
     # changement). Celle-ci demande l'adresse au serveur DNS du domaine : c'est ce que voit un nouveau visiteur.
     cache, d_statut = None, None
