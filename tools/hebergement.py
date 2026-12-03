@@ -161,7 +161,7 @@ def main():
                    f"activé{' et validé' if valide else ''} (enregistrement DS au registre)" if ds else
                    "inconnu (lecture impossible)" if statut_ds is None else "désactivé")
     dire(f"| DNSSEC | {etat_dnssec} |")
-    ds_reg, cles = [], []
+    ds_reg, cles, cds = [], [], []
     if shutil.which("dig") and ns:
         ds_reg, ttl, cles, cds, suppression, debut = dnssec_detail(ns)
         signe = f", signé depuis le {debut}" if debut else ""
@@ -245,8 +245,10 @@ def main():
         elif not https_ok:
             suite = "Active « Always Use HTTPS » dans Cloudflare (SSL/TLS → Edge Certificates)."
         elif not ds and cles:
-            suite = ("Étape 10 (suite) : Cloudflare signe la zone. Recopie maintenant l'enregistrement DS de Cloudflare "
-                     "chez Infomaniak (page du domaine → DNSSEC). Envoie une capture à Claude avant de valider.")
+            suite = ("Étape 10 (suite) : Cloudflare signe la zone"
+                     + (" et publie un CDS : le registre .ch ajoutera l'enregistrement DS tout seul (quelques jours)" if cds else "")
+                     + ". Pour aller plus vite, recopie l'enregistrement DS de Cloudflare chez Infomaniak (page du domaine "
+                     "→ DNSSEC) et envoie une capture à Claude avant de valider.")
         elif not ds:
             suite = ("Étape 10 : réactive DNSSEC, dans Cloudflare d'abord (DNS → Settings → Enable DNSSEC), puis "
                      "recopie l'enregistrement DS chez Infomaniak. Envoie une capture à Claude avant de valider.")
