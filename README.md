@@ -152,7 +152,7 @@ Sans ces secrets, le déploiement échoue et dit lequel manque.
 
 **Changement d'hébergeur (novembre–décembre 2026).** Le site était sur GitHub Pages. Le 30 novembre, la zone DNS est passée chez Cloudflare (le domaine reste enregistré chez Infomaniak) et le domaine a basculé sans coupure vers Cloudflare Pages ; le 3 décembre, GitHub Pages a été retiré du déploiement puis dépublié. Reste l'étape 10 : réactiver DNSSEC, dans Cloudflare d'abord (DNS → Settings → *Enable DNSSEC*), puis en recopiant l'enregistrement DS chez Infomaniak, jamais dans l'autre ordre.
 
-Le workflow **Hébergement** (`tools/hebergement.py`) tourne toutes les 6 heures et à la demande : serveurs DNS, DNSSEC, hébergeur qui répond (avec et sans cache DNS), redirections de www et du http, adresse technique pages.dev, ancien site GitHub Pages, compteur de visites, et ce qui reste à faire. Il échoue, et GitHub envoie un e-mail, si le site ne répond plus ou si un enregistrement DS revient au registre sans que la zone soit signée.
+Le workflow **Hébergement** (`tools/hebergement.py`) tourne toutes les 6 heures et à la demande : serveurs DNS, DNSSEC, hébergeur qui répond (avec et sans cache DNS), redirections de www et du http, adresse technique pages.dev, compteur de visites, et ce qui reste à faire. Il échoue, et GitHub envoie un e-mail, si le site ne répond plus ou si un enregistrement DS revient au registre sans que la zone soit signée.
 
 ## Bot Telegram
 

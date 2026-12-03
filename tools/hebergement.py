@@ -4,8 +4,8 @@
 
 Lancé par le workflow « Hébergement », toutes les 6 heures et à la demande (Actions → Hébergement → Run workflow) :
 le résumé du run montre les serveurs DNS, DNSSEC, les enregistrements du domaine, l'hébergeur qui répond (avec et
-sans cache DNS), les redirections de www et du http, l'adresse technique vigie-lausanne.pages.dev, l'ancien site
-GitHub Pages (dépublié à l'étape 9), le compteur de visites, puis ce qui reste à faire. Le run échoue, et GitHub
+sans cache DNS), les redirections de www et du http, l'adresse technique vigie-lausanne.pages.dev, le compteur de
+visites, puis ce qui reste à faire (GitHub Pages ne sert plus le site depuis le 3 décembre 2026). Le run échoue, et GitHub
 envoie un e-mail, si le site ne répond plus ou si DNSSEC revient sans correspondre aux serveurs DNS du domaine.
 Le DNS est lu en DNS-over-HTTPS (dns.google), comme le verrait n'importe quel visiteur.
 """
@@ -28,7 +28,6 @@ PROPRIO = (os.environ.get("GITHUB_REPOSITORY_OWNER") or "alexmarlet").lower()
 UA = "vigie-hebergement (+https://github.com/AlexMarlet/vigie-lausanne)"
 TYPES = {"A": 1, "NS": 2, "CNAME": 5, "MX": 15, "TXT": 16, "AAAA": 28, "DS": 43, "CAA": 257}
 HEBERGEURS = {"github.com": "GitHub Pages", "cloudflare": "Cloudflare"}
-DEPOT = (os.environ.get("GITHUB_REPOSITORY") or "AlexMarlet/vigie-lausanne").split("/")[-1]
 sortie: list[str] = []
 
 
@@ -117,15 +116,6 @@ def direct(url, serveur):
             lieu.group(1) if lieu else None)
 
 
-def github_pages():
-    """L'ancien site GitHub Pages est-il encore publié ? True : son adresse github.io renvoie vers le domaine ;
-    False : 404, dépublié (étape 9) ; None : réponse inattendue. → (état, texte pour le tableau)"""
-    statut, _, fin, _ = http(f"https://{PROPRIO}.github.io/{DEPOT}/")
-    if statut == 404:
-        return False, "✓ dépublié"
-    if statut and fin and urllib.parse.urlsplit(fin).hostname == DOMAINE:
-        return True, f"encore publié (son adresse {PROPRIO}.github.io renvoie vers {DOMAINE})"
-    return None, f"état inconnu ({'HTTP ' + str(statut) if statut else 'pas de réponse'})"
 
 
 def dnssec_detail(serveurs):
@@ -210,8 +200,6 @@ def main():
     if v_site and v_copie:
         meme = "✓ même version" if v_site == v_copie else "≠ versions différentes (relance Déploiement)"
         dire(f"| Version de l'app (domaine / adresse technique) | `{v_site}` / `{v_copie}` · {meme} |")
-    pages_github, texte_github = github_pages()
-    dire(f"| Ancien site GitHub Pages | {texte_github} |")
     if statut == 200 and servi == "Cloudflare":
         # Web Analytics : Cloudflare ajoute son code de comptage (beacon) dans la page d'accueil quand il est activé
         compteur = b"cloudflareinsights.com" in accueil or b"/cdn-cgi/rum" in accueil
@@ -256,9 +244,6 @@ def main():
             suite = "Fais renvoyer www vers le domaine principal (règle de redirection dans Cloudflare)."
         elif not https_ok:
             suite = "Active « Always Use HTTPS » dans Cloudflare (SSL/TLS → Edge Certificates)."
-        elif pages_github:
-            suite = ("Étape 9 (fin) : dépublie l'ancien site GitHub Pages : GitHub → dépôt → Settings → Pages → « ⋯ » "
-                     "à côté de « Your site is live at » → Unpublish site. Le déploiement n'y envoie plus rien.")
         elif not ds and cles:
             suite = ("Étape 10 (suite) : Cloudflare signe la zone. Recopie maintenant l'enregistrement DS de Cloudflare "
                      "chez Infomaniak (page du domaine → DNSSEC). Envoie une capture à Claude avant de valider.")

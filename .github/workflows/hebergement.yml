@@ -1,8 +1,8 @@
 name: Hébergement
 
 # État de l'hébergement, en lecture seule (tools/hebergement.py) : serveurs DNS, DNSSEC, enregistrements, hébergeur
-# qui répond (avec et sans cache DNS), redirections, adresse technique pages.dev, ancien site GitHub Pages, compteur de
-# visites, ce qui reste à faire.
+# qui répond (avec et sans cache DNS), redirections, adresse technique pages.dev, compteur de visites, ce qui reste à
+# faire.
 # Actions → Hébergement → Run workflow, puis ouvrir le run : le résumé s'affiche en bas de la page.
 # Surveillance : il tourne aussi tout seul toutes les 6 heures. Si le site ne répond plus, ou si DNSSEC revient au
 # registre sans correspondre aux serveurs DNS du domaine, le run échoue : GitHub envoie alors un e-mail à l'adresse de
