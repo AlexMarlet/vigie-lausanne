@@ -124,7 +124,32 @@ await mod.relayer(async () => ({ ok: false, error_code: 403, description: "Forbi
 const r6 = await admin`select etat, raison from vigie_private.relais where signalement = ${id6}`;
 check(r6[0]?.etat === "erreur" && /kicked/.test(r6[0]?.raison), "bot retiré du groupe (403) : erreur notée, pas de nouvel essai");
 
-// trop ancien (déclencheur en panne pendant un moment) : jamais publié
+// plafonds du relais : 2 messages en 15 minutes pour un même appareil, 10 en 30 minutes dans le groupe
+const signalerDe = async (stop: string, dv: string) => Number((await admin`select public.signaler('controle', ${stop}, ${dv}) as id`)[0].id);
+const vieillir = (dv: string) => admin`update vigie_private.appareils set at = at - interval '2 minutes' where device = ${dv}`;
+const meme = "dddd000000000001";
+const p1 = await signalerDe("ours", meme);
+await vieillir(meme);
+const p2 = await signalerDe("tunnel", meme);
+await vieillir(meme);
+const p3 = await signalerDe("belair", meme);
+await mod.relayer(telegram, "-100777");
+const etatDe = async (id: number) => (await admin`select etat, raison from vigie_private.relais where signalement = ${id}`)[0] ?? {};
+const [e1, e2, e3] = [await etatDe(p1), await etatDe(p2), await etatDe(p3)];
+check(e1.etat === "envoye" && e2.etat === "envoye" && e3.etat === "ignore" && /par appareil/.test(e3.raison),
+  "même appareil, 3 contrôles en 15 minutes à 3 arrêts : 2 messages dans le groupe, le 3e reste sur la carte (" + e3.raison + ")");
+const deja = Number((await admin`select count(*) as n from vigie_private.relais where etat = 'envoye' and chat = '-100777'
+  and at > now() - interval '30 minutes'`)[0].n);
+await admin`insert into vigie_private.relais (signalement, at, stop_id, kind, etat, chat, message_id)
+  select -100 - g, now(), 'x' || g, 'controle', 'envoye', '-100777', 9000 + g from generate_series(1, ${Math.max(0, 10 - deja)}) g`;
+const p4 = await signalerDe("sallaz", "eeee000000000001");
+const nEnvois = envois.length;
+await mod.relayer(telegram, "-100777");
+const e4 = await etatDe(p4);
+check(envois.length === nEnvois && e4.etat === "ignore" && /plafond du groupe/.test(e4.raison),
+  "10 messages du bot en 30 minutes : le suivant n'est pas publié (" + e4.raison + ")");
+await admin`delete from vigie_private.relais where signalement <= -101`;
+
 await admin`insert into public.signalements (kind, stop_id, src, at) values ('controle', 'ours', 'app', now() - interval '11 minutes')`;
 const avant = envois.length;
 await mod.relayer(telegram, "-100777");

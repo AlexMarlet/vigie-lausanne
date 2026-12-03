@@ -40,11 +40,26 @@ grant all on public.signalements to service_role;
 create schema if not exists vigie_private;
 revoke all on schema vigie_private from public, anon, authenticated;
 
+-- Journal anti-spam : chaque signalement de l'app, avec l'identifiant de l'appareil (gardé 24 h), l'empreinte salée
+-- de l'adresse IP (effacée après 1 h, jamais l'adresse elle-même) et le signalement (pour plafonner le relais).
 create table if not exists vigie_private.appareils (
   device  text not null,
   at      timestamptz not null default now()
 );
+alter table vigie_private.appareils add column if not exists reseau text;
+alter table vigie_private.appareils add column if not exists signalement bigint;
 create index if not exists appareils_device_at on vigie_private.appareils (device, at desc);
+create index if not exists appareils_reseau_at on vigie_private.appareils (reseau, at desc) where reseau is not null;
+create index if not exists appareils_signalement on vigie_private.appareils (signalement) where signalement is not null;
+
+-- Sel secret des empreintes d'adresse IP : tiré au hasard à la première installation, jamais lisible par l'app.
+create table if not exists vigie_private.reglages (
+  cle     text primary key,
+  valeur  text not null
+);
+insert into vigie_private.reglages (cle, valeur)
+values ('sel_reseau', md5(gen_random_uuid()::text || clock_timestamp()::text))
+on conflict (cle) do nothing;
 
 -- Archive anonyme : ni empreinte, ni identifiant de message, heure arrondie à la minute.
 -- Mémoire des suites du bot Telegram (« ils montent dans le 8 » après « 3 à Georgette ») : une ligne par auteur,
@@ -127,6 +142,53 @@ begin
 end $$;
 
 -- ---------------------------------------------------------------- signaler depuis l'app
+-- Adresse du visiteur vue par la base, pour la limite par réseau : cf-connecting-ip, posée par Cloudflare (devant
+-- Supabase) qui écrase toute valeur envoyée par le client ; sinon la dernière adresse de x-forwarded-for (la première
+-- peut être inventée par le client). En IPv6, le préfixe /64 : un même abonné peut changer d'adresse à volonté à
+-- l'intérieur. Null hors d'une requête de l'API (SQL direct, tests) : pas de limite par réseau.
+create or replace function vigie_private.reseau_client() returns text
+language plpgsql
+stable
+set search_path = ''
+as $$
+declare
+  h json;
+  brut text;
+  ip inet;
+begin
+  begin
+    h := nullif(current_setting('request.headers', true), '')::json;
+  exception when others then
+    return null;
+  end;
+  brut := coalesce(nullif(btrim(h->>'cf-connecting-ip'), ''),
+                   nullif(btrim(regexp_replace(coalesce(h->>'x-forwarded-for', ''), '^.*,', '')), ''));
+  if brut is null then
+    return null;
+  end if;
+  begin
+    ip := brut::inet;
+  exception when others then
+    return null;
+  end;
+  if family(ip) = 6 then
+    return host(network(set_masklen(ip, 64))) || '/64';
+  end if;
+  return host(ip);
+end $$;
+revoke all on function vigie_private.reseau_client() from public, anon, authenticated;
+
+-- Ce que la base voit de l'adresse de celui qui appelle (la sienne, rien d'autre) : sert à vérifier en ligne que la
+-- limite par réseau ne se contourne pas avec un en-tête inventé (tools/check_supabase.py).
+create or replace function public.mon_reseau() returns text
+language sql
+stable
+security definer
+set search_path = ''
+as $$ select vigie_private.reseau_client() $$;
+revoke all on function public.mon_reseau() from public;
+grant execute on function public.mon_reseau() to anon, authenticated;
+
 -- Ancienne version (sans le sens) remplacée ; les appels sans p_direction / p_seq restent valables.
 drop function if exists public.signaler(text, text, text, text, text, text);
 
@@ -145,7 +207,12 @@ security definer
 set search_path = ''
 as $$
 declare
-  recent int;
+  par_minute int;
+  par_jour int;
+  reseau_10 int;
+  reseau_h int;
+  v_reseau text := vigie_private.reseau_client();
+  v_empreinte text;
   new_id bigint;
   v_direction text := case when p_line is not null and char_length(p_direction) between 1 and 80 then p_direction end;
   v_seq smallint := case when p_line is not null and p_direction is not null and p_seq between 0 and 199 then p_seq end;
@@ -154,19 +221,42 @@ begin
     raise exception 'Appareil non reconnu.';
   end if;
 
-  select count(*) into recent
+  -- un appareil à la fois : deux envois simultanés ne passent pas tous deux sous la limite
+  perform pg_advisory_xact_lock(hashtext('vigie-appareil:' || p_device));
+
+  -- par appareil : 2 par minute, 15 en 24 heures (les messages commencent tous par « Trop de signalements » :
+  -- l'app les affiche tels quels et ne garde pas le signalement pour un nouvel essai)
+  select count(*) filter (where at > now() - interval '1 minute'), count(*)
+    into par_minute, par_jour
     from vigie_private.appareils
-   where device = p_device and at > now() - interval '10 minutes';
-  if recent >= 6 then
-    raise exception 'Trop de signalements depuis cet appareil, réessaie dans quelques minutes.';
+   where device = p_device and at > now() - interval '24 hours';
+  if par_minute >= 2 then
+    raise exception 'Trop de signalements d''affilée : 2 par minute au plus. Réessaie dans un instant.';
+  end if;
+  if par_jour >= 15 then
+    raise exception 'Trop de signalements aujourd''hui : 15 en 24 heures au plus depuis cet appareil.';
   end if;
 
-  insert into vigie_private.appareils (device) values (p_device);
+  -- par réseau (adresse IP) : 10 en 10 minutes, 30 par heure. Large : le WiFi d'une haute école ou un opérateur
+  -- mobile mettent beaucoup de monde derrière la même adresse. Arrête surtout un script qui change d'appareil.
+  if v_reseau is not null then
+    v_empreinte := md5(coalesce((select valeur from vigie_private.reglages where cle = 'sel_reseau'), '') || ':' || v_reseau);
+    perform pg_advisory_xact_lock(hashtext('vigie-reseau:' || v_empreinte));
+    select count(*) filter (where at > now() - interval '10 minutes'), count(*)
+      into reseau_10, reseau_h
+      from vigie_private.appareils
+     where reseau = v_empreinte and at > now() - interval '1 hour';
+    if reseau_10 >= 10 or reseau_h >= 30 then
+      raise exception 'Trop de signalements depuis ce réseau : réessaie dans quelques minutes.';
+    end if;
+  end if;
 
   insert into public.signalements (kind, sub, of_kind, stop_id, line, direction, seq, src, voter)
   values (p_kind, p_sub, p_of_kind, p_stop_id, p_line, v_direction, case when v_direction is not null then v_seq end, 'app',
           md5(p_device || ':' || p_stop_id || ':' || to_char(now() at time zone 'Europe/Zurich', 'YYYY-MM-DD')))
   returning id into new_id;
+
+  insert into vigie_private.appareils (device, reseau, signalement) values (p_device, v_empreinte, new_id);
 
   return new_id;
 end $$;
@@ -236,6 +326,17 @@ begin
   return n;
 end $$;
 
+-- Journal anti-spam : lignes de plus de 24 h effacées, empreinte de l'adresse IP retirée après 1 h.
+create or replace function vigie_private.purger_appareils() returns void
+language sql
+security definer
+set search_path = ''
+as $$
+  delete from vigie_private.appareils where at < now() - interval '24 hours';
+  update vigie_private.appareils set reseau = null where reseau is not null and at < now() - interval '1 hour';
+$$;
+
+revoke all on function vigie_private.purger_appareils() from public, anon, authenticated;
 revoke all on function vigie_private.archiver() from public, anon, authenticated;
 revoke all on function vigie_private.apprendre() from public, anon, authenticated;
 
@@ -247,8 +348,7 @@ do $$
 begin
   if exists (select 1 from pg_extension where extname = 'pg_cron') then
     perform cron.schedule('vigie-purge-signalements', '17 * * * *', $job$select vigie_private.archiver()$job$);
-    perform cron.schedule('vigie-purge-appareils', '*/15 * * * *',
-      $job$delete from vigie_private.appareils where at < now() - interval '1 hour'$job$);
+    perform cron.schedule('vigie-purge-appareils', '*/15 * * * *', $job$select vigie_private.purger_appareils()$job$);
     perform cron.schedule('vigie-apprendre', '23 * * * *', $job$select vigie_private.apprendre()$job$);
   end if;
 end $$;

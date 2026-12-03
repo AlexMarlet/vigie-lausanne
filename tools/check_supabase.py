@@ -18,8 +18,8 @@ if not url:
     sys.exit(0)
 
 
-def call(method, path, body=None):
-    req = urllib.request.Request(url + path, method=method, headers={"apikey": key, "Content-Type": "application/json"},
+def call(method, path, body=None, extra=None):
+    req = urllib.request.Request(url + path, method=method, headers={"apikey": key, "Content-Type": "application/json", **(extra or {})},
                                  data=json.dumps(body).encode() if body is not None else None)
     try:
         with urllib.request.urlopen(req, timeout=20) as r:
@@ -57,6 +57,23 @@ if s1 == 200 and s2 == 200 and "Appareil non reconnu" in body:
 elif not problems:
     problems.append("base à mettre à jour pour le sens et l'apprentissage : dans Supabase, relance supabase/schema.sql "
                     "puis supabase/purge.sql (l'app fonctionne en attendant, sans enregistrer le sens)")
+
+# limite par réseau (adresse IP) : la base doit voir la vraie adresse, qu'un en-tête inventé par le client ne change pas
+# (l'adresse elle-même n'est jamais écrite dans le journal)
+INVENTEES = ("203.0.113.7", "203.0.113.8")
+s4, vue = call("POST", "/rest/v1/rpc/mon_reseau", {})
+s5, vue_trafiquee = call("POST", "/rest/v1/rpc/mon_reseau", {}, {"X-Forwarded-For": INVENTEES[0], "CF-Connecting-IP": INVENTEES[1]})
+if s4 == 200 and s5 == 200:
+    v, w = json.loads(vue or "null"), json.loads(vue_trafiquee or "null")
+    if not v:
+        problems.append("limite par réseau inactive : la base ne voit pas l'adresse IP des visiteurs (limites par appareil seules)")
+    elif w in INVENTEES or not w:
+        problems.append("limite par réseau contournable : un en-tête inventé par le client change l'adresse vue par la base")
+    else:
+        print("✓ limite par réseau : la base voit la vraie adresse, un en-tête inventé ne la change pas")
+elif not problems:
+    problems.append("limites anti-spam (2 par minute, 15 par jour, par réseau) pas encore en place : dans Supabase, relance "
+                    f"supabase/schema.sql (l'app fonctionne en attendant, avec l'ancienne limite). HTTP {s4}")
 
 for p in problems:
     print(f"::warning title=Supabase::{p}")

@@ -102,6 +102,10 @@ const HM = new Intl.DateTimeFormat("fr-CH", { timeZone: "Europe/Zurich", hour: "
 const RELAIS_FRAIS = 10 * 60000;      // un signalement de l'app plus ancien n'est plus publié (déclencheur en panne…)
 const RELAIS_FENETRE = 15 * 60000;    // un seul message par arrêt et par type dans ce délai
 const RELAIS_RETARD = 2 * 60000;      // publié plus tard (Telegram indisponible…) : le message donne l'heure du signalement
+// Plafonds du relais : jamais plus de 10 messages du bot dans le groupe en 30 minutes, ni plus de 2 en 15 minutes pour un
+// même appareil, même si quelqu'un contourne les limites de l'app. Les signalements en trop restent sur la carte.
+const RELAIS_PLAFOND = 10, RELAIS_PLAFOND_DUREE = 30 * 60000;
+const RELAIS_PAR_APPAREIL = 2, RELAIS_APPAREIL_DUREE = 15 * 60000;
 
 export function createBot({ C, stops, lignes, chatId, testIds, salt, site, botId, relais }) {
   const gaz = C.buildGazetteer(stops);
@@ -393,8 +397,9 @@ export function createBot({ C, stops, lignes, chatId, testIds, salt, site, botId
     return Object.assign(decision, { text, entities: i < 0 ? [] : [{ type: "text_link", offset: i, length: NOM.length, url: SITE }] });
   }
 
-  // Que faire de ce signalement de l'app ? s : { kind, sub, of_kind, stop_id, line, direction, src, at } ; sent : messages
-  // déjà publiés dans le groupe cible [{ signalement, stop_id, kind, message_id, at }] ; now en ms.
+  // Que faire de ce signalement de l'app ? s : { kind, sub, of_kind, stop_id, line, direction, src, at, device } ; sent :
+  // messages déjà publiés dans le groupe cible [{ signalement, stop_id, kind, message_id, at, device }] ; now en ms.
+  // device : identifiant de l'appareil (journal anti-spam privé), pour le plafond par appareil ; jamais publié.
   // → { action: "envoyer", text, entities } (contrôle ou perturbation ; nom de l'app en lien) | { action: "ignorer", raison }
   // Un « plus là » est toujours ignoré : rien dans le groupe, ni message ni suppression.
   function decideRelais(s, sent, now) {
@@ -407,6 +412,12 @@ export function createBot({ C, stops, lignes, chatId, testIds, salt, site, botId
     // un seul message par arrêt et par type en 15 minutes
     if (sent.some((m) => m.stop_id === s.stop_id && m.kind === s.kind && Math.abs(at - Date.parse(m.at)) <= RELAIS_FENETRE)) {
       return { action: "ignorer", raison: "déjà publié à cet arrêt il y a moins de 15 minutes" };
+    }
+    if (sent.filter((m) => now - Date.parse(m.at) <= RELAIS_PLAFOND_DUREE).length >= RELAIS_PLAFOND) {
+      return { action: "ignorer", raison: "plafond du groupe : 10 messages en 30 minutes" };
+    }
+    if (s.device && sent.filter((m) => m.device === s.device && now - Date.parse(m.at) <= RELAIS_APPAREIL_DUREE).length >= RELAIS_PAR_APPAREIL) {
+      return { action: "ignorer", raison: "plafond par appareil : 2 messages en 15 minutes" };
     }
     return relay(s, now, { action: "envoyer" });
   }

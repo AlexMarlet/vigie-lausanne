@@ -396,6 +396,26 @@ for (const [label, f] of [["contrôle à Flon (publié)", apres(20, { kind: "fin
 }
 assert(rb.decideRelais(apres(10), sent, T + 11 * min).action === "ignorer",
   "nouveau contrôle à Flon 10 min après (même après un « plus là ») : le message déjà publié suffit");
+// plafonds : 10 messages en 30 min dans le groupe, 2 en 15 min par appareil
+const arrets = ["chauderon", "bel-air", "riponne", "stfrancois", "georgette", "ours", "sallaz", "bessieres", "gare", "ouchy", "malley"];
+const publie = (i, m, o) => Object.assign({ signalement: 100 + i, stop_id: arrets[i], kind: "controle", message_id: 600 + i,
+  at: new Date(T + m * min).toISOString(), device: "d" + i }, o);
+const neuf = arrets.slice(0, 9).map((_, i) => publie(i, 5 + i));
+const nouveau = (o) => app(Object.assign({ stop_id: "malley", line: null, direction: null, at: new Date(T + 20 * min).toISOString(), device: "dx" }, o));
+assert(rb.decideRelais(nouveau(), neuf, T + 20 * min).action === "envoyer", "9 messages en 30 min : le 10e passe");
+const dix = neuf.concat([publie(9, 14)]);
+const plaf = rb.decideRelais(nouveau(), dix, T + 20 * min);
+assert(plaf.action === "ignorer" && /plafond du groupe/.test(plaf.raison), "10 messages en 30 min : le 11e reste sur la carte, pas dans le groupe");
+assert(rb.decideRelais(nouveau({ at: new Date(T + 36 * min).toISOString() }), dix, T + 36 * min).action === "envoyer",
+  "les plus anciens ont plus de 30 min : le groupe reçoit à nouveau");
+const deuxDuMeme = [publie(0, 10, { device: "dx" }), publie(1, 12, { device: "dx" })];
+const parApp = rb.decideRelais(nouveau(), deuxDuMeme, T + 20 * min);
+assert(parApp.action === "ignorer" && /par appareil/.test(parApp.raison), "même appareil, 3e message en 15 min : pas dans le groupe");
+assert(rb.decideRelais(nouveau({ device: "dy" }), deuxDuMeme, T + 20 * min).action === "envoyer", "un autre appareil : publié");
+assert(rb.decideRelais(nouveau({ at: new Date(T + 26 * min).toISOString() }), deuxDuMeme, T + 26 * min).action === "envoyer",
+  "même appareil, 16 min après son premier message : publié");
+assert(rb.decideRelais(nouveau({ device: null }), deuxDuMeme, T + 20 * min).action === "envoyer",
+  "appareil inconnu (signalement d'avant la mise à jour) : seul le plafond du groupe s'applique");
 }
 
 console.log(bad ? `bot : ${bad} échec(s), ${ok} OK` : `bot : ${ok} tests OK`);

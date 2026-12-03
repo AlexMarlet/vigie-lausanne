@@ -7,6 +7,7 @@ anti-spam, sens de circulation, archive anonyme et tendances apprises.
 
 En CI, la base est un conteneur postgres:17 jetable (voir .github/workflows/ci.yml).
 """
+import json
 import os
 import pathlib
 import sys
@@ -18,6 +19,7 @@ HERE = pathlib.Path(__file__).parent
 SCHEMA = (HERE / "schema.sql").read_text(encoding="utf-8")
 SCHEMA_V1 = (HERE / "test_schema_v1.sql").read_text(encoding="utf-8")
 DEV1, DEV2, DEV3, DEV4, DEV5 = "a1b2c3d4e5f60718", "0f1e2d3c4b5a6978", "1111222233334444", "5555666677778888", "9999aaaabbbbcccc"
+DEV6, DEV7, DEV8, DEV9, DEV10 = "6666000000000001", "7777000000000001", "8888000000000001", "9999000000000001", "aaaa000000000001"
 ok = bad = 0
 
 
@@ -35,6 +37,28 @@ def fails(c, sql, params=None):
         return False
     except psycopg.Error:
         return True
+
+
+def erreur(c, sql, params=None):
+    """Message d'erreur de la requête, ou "" si elle passe."""
+    try:
+        with c.transaction():
+            c.execute(sql, params)
+        return ""
+    except psycopg.Error as e:
+        return str(e)
+
+
+def entetes(c, h):
+    """En-têtes de la requête, comme les pose l'API de Supabase (PostgREST) ; None : hors de l'API."""
+    c.execute("select set_config('request.headers', %s, false)", (json.dumps(h) if h else "",))
+
+
+def vieillir(c, device, minutes):
+    """Recule dans le temps le journal anti-spam d'un appareil (en administrateur, puis retour à l'app)."""
+    c.execute("reset role")
+    c.execute("update vigie_private.appareils set at = at - %s * interval '1 minute' where device = %s", (minutes, device))
+    c.execute("set role anon")
 
 
 def fresh_database(c):
@@ -115,26 +139,83 @@ with psycopg.connect(DSN, autocommit=True) as c:
     c.execute("select public.signaler('controle', 'echallens-gare', %s, 'Bus-LEB')", (DEV4,))
     check(True, "app : nom de ligne long accepté (Bus-LEB)")
 
-    for _ in range(5):  # 1 déjà fait : 6 au total
-        c.execute("select public.signaler('controle', 'gare', %s)", (DEV1,))
-    try:
-        with c.transaction():
-            c.execute("select public.signaler('controle', 'gare', %s)", (DEV1,))
-        check(False, "anti-spam : 7e signalement en 10 min bloqué")
-    except psycopg.Error as e:
-        check("Trop de signalements" in str(e), "anti-spam : 7e signalement en 10 min bloqué")
+    # --- anti-spam par appareil : 2 par minute, 15 en 24 heures
+    c.execute("select public.signaler('controle', 'gare', %s)", (DEV1,))       # 2e de la minute (1er : Chauderon)
+    msg = erreur(c, "select public.signaler('controle', 'gare', %s)", (DEV1,))
+    check("Trop de signalements d'affilée" in msg, "anti-spam : 3e signalement dans la même minute refusé")
     c.execute("select public.signaler('fin', 'gare', %s, null, null, 'controle')", (DEV2,))
     check(True, "anti-spam : un autre appareil peut toujours signaler")
+    vieillir(c, DEV1, 2)
+    c.execute("select public.signaler('controle', 'gare', %s)", (DEV1,))
+    check(True, "anti-spam : une minute plus tard, le même appareil peut à nouveau signaler")
     v = c.execute("select count(distinct voter) from public.signalements where stop_id = 'gare' and src = 'app'").fetchone()[0]
     check(v == 2, "même appareil, même arrêt, même jour : une seule empreinte")
+    c.execute("reset role")
+    c.execute("insert into vigie_private.appareils (device, at) select %s, now() - g * interval '100 minutes' "
+              "from generate_series(1, 13) g", (DEV6,))
+    c.execute("insert into vigie_private.appareils (device, at) select %s, now() - interval '25 hours' "
+              "from generate_series(1, 20)", (DEV7,))
+    c.execute("set role anon")
+    c.execute("select public.signaler('controle', 'ours', %s)", (DEV6,))
+    c.execute("select public.signaler('controle', 'ours', %s)", (DEV6,))       # 15e en 24 h
+    vieillir(c, DEV6, 2)
+    msg = erreur(c, "select public.signaler('controle', 'ours', %s)", (DEV6,))
+    check("Trop de signalements aujourd'hui" in msg, "anti-spam : 16e signalement en 24 heures refusé")
+    check(not erreur(c, "select public.signaler('controle', 'ours', %s)", (DEV7,)), "anti-spam : signalements de plus de 24 h oubliés")
+
+    # --- anti-spam par réseau (adresse IP) : 10 en 10 minutes, 30 par heure, jamais l'adresse en clair
+    vue = lambda: c.execute("select public.mon_reseau()").fetchone()[0]
+    entetes(c, {"cf-connecting-ip": "198.51.100.7", "x-forwarded-for": "203.0.113.9, 198.51.100.7"})
+    check(vue() == "198.51.100.7", "réseau : adresse posée par Cloudflare (cf-connecting-ip)")
+    entetes(c, {"x-forwarded-for": "203.0.113.9, 198.51.100.8"})
+    check(vue() == "198.51.100.8", "réseau : sinon la dernière adresse de x-forwarded-for (la première peut être inventée)")
+    entetes(c, {"cf-connecting-ip": "2001:db8:1:2:3:4:5:6"})
+    check(vue() == "2001:db8:1:2::/64", "réseau : IPv6 regroupée par préfixe /64")
+    entetes(c, {"cf-connecting-ip": "pas-une-adresse"})
+    check(vue() is None, "réseau : adresse illisible, pas de limite par réseau")
+    entetes(c, None)
+    check(vue() is None, "réseau : hors de l'API (sans en-têtes), pas de limite par réseau")
+    entetes(c, {"cf-connecting-ip": "198.51.100.20"})
+    for i in range(10):
+        c.execute("select public.signaler('controle', 'flon', %s)", (f"{i:016x}",))
+    msg = erreur(c, "select public.signaler('controle', 'flon', %s)", ("00000000000000aa",))
+    check("depuis ce réseau" in msg, "réseau : 11e signalement en 10 minutes depuis la même adresse refusé, même d'un autre appareil")
+    entetes(c, {"cf-connecting-ip": "198.51.100.21"})
+    check(not erreur(c, "select public.signaler('controle', 'flon', %s)", ("00000000000000aa",)),
+          "réseau : une autre adresse peut toujours signaler")
+    c.execute("reset role")
+    c.execute("insert into vigie_private.appareils (device, at, reseau) "
+              "select 'bbbb000000000001', now() - (10 + g) * interval '1 minute', md5(r.valeur || ':198.51.100.30') "
+              "from generate_series(1, 30) g, vigie_private.reglages r where r.cle = 'sel_reseau'")
+    c.execute("set role anon")
+    entetes(c, {"cf-connecting-ip": "198.51.100.30"})
+    msg = erreur(c, "select public.signaler('controle', 'flon', %s)", ("00000000000000bb",))
+    check("depuis ce réseau" in msg, "réseau : 31e signalement de l'heure depuis la même adresse refusé")
+    entetes(c, None)
+    check(fails(c, "select * from vigie_private.reglages"), "app : sel des empreintes d'adresse illisible")
+    check(fails(c, "select vigie_private.reseau_client()") and fails(c, "select vigie_private.purger_appareils()"),
+          "app : ne peut pas lancer les fonctions privées du journal")
+    c.execute("reset role")
+    emp = [r[0] for r in c.execute("select reseau from vigie_private.appareils where reseau is not null")]
+    check(emp and all(len(e) == 32 and "198.51" not in e for e in emp), "journal : empreinte salée de l'adresse, jamais l'adresse")
+    relies = c.execute("select count(*) from vigie_private.appareils a join public.signalements g on g.id = a.signalement "
+                       "where g.src = 'app'").fetchone()[0]
+    check(relies >= 10, "journal : chaque signalement de l'app relié à son appareil (plafond du relais)")
+    c.execute("update vigie_private.appareils set at = now() - interval '2 hours' where device = '0000000000000001'")
+    c.execute("select vigie_private.purger_appareils()")
+    restes = c.execute("select count(*) filter (where at < now() - interval '24 hours'), "
+                       "count(*) filter (where reseau is not null and at < now() - interval '1 hour') "
+                       "from vigie_private.appareils").fetchone()
+    check(restes == (0, 0), "purge : journal de plus de 24 h effacé, empreinte d'adresse retirée après 1 h")
+    c.execute("set role anon")
 
     # --- sens de circulation
     sig = ("select public.signaler(p_kind => 'controle', p_stop_id => %s, p_device => %s, p_line => %s, "
            "p_sub => null, p_of_kind => null, p_direction => %s, p_seq => %s)")
     a = c.execute(sig, ("riponne", DEV3, "M2", "croisettes", 6)).fetchone()[0]
-    b = c.execute(sig, ("riponne", DEV3, None, "croisettes", 6)).fetchone()[0]
-    d = c.execute(sig, ("bessieres", DEV3, "M2", "croisettes", 500)).fetchone()[0]
-    e = c.execute(sig, ("bessieres", DEV3, "M2", None, 7)).fetchone()[0]
+    b = c.execute(sig, ("riponne", DEV8, None, "croisettes", 6)).fetchone()[0]
+    d = c.execute(sig, ("bessieres", DEV9, "M2", "croisettes", 500)).fetchone()[0]
+    e = c.execute(sig, ("bessieres", DEV10, "M2", None, 7)).fetchone()[0]
     got = {r[0]: r[1:] for r in c.execute("select id, direction, seq from public.signalements where id = any(%s)", ([a, b, d, e],))}
     check(got[a] == ("croisettes", 6), "sens : ligne, sens et rang de l'arrêt enregistrés")
     check(got[b] == (None, None), "sens : ignoré sans ligne")

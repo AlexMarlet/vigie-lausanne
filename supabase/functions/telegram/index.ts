@@ -117,6 +117,8 @@ export const RELAIS_SQL = {
        fin         boolean not null default false -- plus utilisé (un « plus là » ne touche plus au groupe)
      )`,
     "create index if not exists relais_at on vigie_private.relais (at)",
+    // appareil de chaque signalement de l'app (journal anti-spam, aussi créé par supabase/schema.sql) : plafond par appareil
+    "alter table vigie_private.appareils add column if not exists signalement bigint",
     `create table if not exists vigie_private.relais_config (
        id  int primary key default 1 check (id = 1),
        url text not null,
@@ -204,17 +206,20 @@ export async function relayer(envoyer: Envoi = telegram, cible: string = CIBLE):
   const log: string[] = [];
   await avecBase(async (s) => {
     await s`delete from vigie_private.relais where at < now() - interval '2 days'`;
-    const attente = await s`select id, kind, sub, of_kind, stop_id, line, direction, src, at from public.signalements g
-      where src = 'app' and kind in ('controle', 'perturbation') and at > now() - interval '10 minutes'
+    // avec l'appareil de chaque signalement (journal anti-spam privé), pour le plafond par appareil
+    const attente = await s`select g.id, g.kind, g.sub, g.of_kind, g.stop_id, g.line, g.direction, g.src, g.at, a.device
+      from public.signalements g left join vigie_private.appareils a on a.signalement = g.id
+      where g.src = 'app' and g.kind in ('controle', 'perturbation') and g.at > now() - interval '10 minutes'
         and not exists (select 1 from vigie_private.relais r where r.signalement = g.id)
-      order by at, id limit 10`;
-    // messages publiés dans le groupe cible, pour n'en publier qu'un par arrêt et par type en 15 minutes
+      order by g.at, g.id limit 10`;
+    // messages publiés dans le groupe cible : un seul par arrêt et par type en 15 minutes, et plafonds du relais
     // deno-lint-ignore no-explicit-any
-    const sent = (await s`select signalement, stop_id, kind, message_id, at from vigie_private.relais
-      where etat = 'envoye' and message_id is not null and chat = ${String(cible)}
-        and at > now() - interval '1 hour'`).map((m: any) =>
+    const sent = (await s`select r.signalement, r.stop_id, r.kind, r.message_id, r.at, a.device from vigie_private.relais r
+      left join vigie_private.appareils a on a.signalement = r.signalement
+      where r.etat = 'envoye' and r.message_id is not null and r.chat = ${String(cible)}
+        and r.at > now() - interval '1 hour'`).map((m: any) =>
       ({ signalement: Number(m.signalement), stop_id: m.stop_id, kind: m.kind, message_id: Number(m.message_id),
-        at: new Date(m.at).toISOString() }));
+        at: new Date(m.at).toISOString(), device: m.device ?? null }));
     for (const g of attente) {
       const r = { ...g, id: Number(g.id), at: new Date(g.at).toISOString() };
       const kind = r.kind;
@@ -244,7 +249,7 @@ export async function relayer(envoyer: Envoi = telegram, cible: string = CIBLE):
       }
       const mid = Number(res.result?.message_id) || null;
       await s`update vigie_private.relais set etat = 'envoye', chat = ${String(cible)}, message_id = ${mid} where signalement = ${r.id}`;
-      sent.push({ signalement: r.id, stop_id: r.stop_id, kind, message_id: mid ?? 0, at: r.at });
+      sent.push({ signalement: r.id, stop_id: r.stop_id, kind, message_id: mid ?? 0, at: r.at, device: r.device ?? null });
       log.push(`${r.id} ${kind} · ${r.stop_id} : publié`);
     }
   });

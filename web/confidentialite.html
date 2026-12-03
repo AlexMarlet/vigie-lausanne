@@ -47,15 +47,16 @@ footer { margin-top: 36px; color: var(--ink-2); font-size: 14px; border-top: 1px
       <li>le type de signalement (contrôle, perturbation, « plus là ») ;</li>
       <li>l'arrêt et, si tu les indiques, la ligne et le sens ;</li>
       <li>l'heure du signalement ;</li>
-      <li>un identifiant aléatoire de ton appareil, créé par l'app sur ton téléphone.</li>
+      <li>un identifiant aléatoire de ton appareil, créé par l'app sur ton téléphone ;</li>
+      <li>une empreinte chiffrée de ton adresse IP (jamais l'adresse elle-même), effacée au bout d'une heure.</li>
     </ul>
   </div>
 
   <h2>Ce qui n'est jamais enregistré</h2>
   <p>Ni nom, ni compte, ni adresse e-mail, ni numéro de téléphone, ni photo, ni texte libre. Le bouton « Arrêt le plus proche » utilise ta position uniquement dans ton navigateur pour trouver l'arrêt : elle n'est jamais envoyée.</p>
 
-  <h2>À quoi sert l'identifiant d'appareil</h2>
-  <p>Uniquement à limiter les abus (6 signalements au plus par tranche de 10 minutes). Il est gardé 1 heure dans un journal privé, jamais affiché ni partagé. Sur la carte, le public voit seulement une empreinte anonyme qui change à chaque arrêt et chaque jour, pour qu'une même personne ne compte qu'une fois.</p>
+  <h2>À quoi servent l'identifiant d'appareil et l'empreinte de l'adresse IP</h2>
+  <p>Uniquement à limiter les abus : depuis un appareil, 2 signalements par minute et 15 par jour au plus ; depuis une même connexion internet, 10 en 10 minutes et 30 par heure ; et le bot publie au plus 2 signalements d'un même appareil dans le groupe Telegram en 15 minutes. L'identifiant est gardé 24 heures dans un journal privé, l'empreinte de l'adresse IP 1 heure ; ni l'un ni l'autre n'est jamais affiché ni partagé. Sur la carte, le public voit seulement une empreinte anonyme qui change à chaque arrêt et chaque jour, pour qu'une même personne ne compte qu'une fois.</p>
 
   <h2>Messages du groupe Telegram</h2>
   <p>Avec l'accord de ses admins, le bot de Vigie est membre du groupe Telegram de signalement. Il lit chaque message du groupe au moment où il arrive et en tire, s'il cite un arrêt, un signalement : le type (contrôle, perturbation, « partis »), l'arrêt, la ligne, le sens et l'heure du message. Une réponse comme « partis » ou « toujours là » à un signalement prend l'arrêt du message auquel elle répond. Un message qui en complète un autre de la même personne, juste après (« ils montent dans le 8 » après « 3 à Georgette »), précise le même signalement au lieu d'en créer un deuxième. Les questions et les messages hors sujet sont ignorés.</p>

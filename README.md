@@ -257,7 +257,9 @@ Un « plus là » dans l'app **ne fait rien dans le groupe** : ni message, ni su
 - **Jamais de boucle** : le bot ne tire jamais de signalement de ses propres messages, d'un de ses messages transféré
   ni d'une copie d'un relais (marque « app Vigie » dans le texte). Une personne qui répond à un relais (« partis »,
   « toujours là ») donne en revanche une information nouvelle, comptée comme toute réponse.
-- **Sans spam** : un seul message par arrêt et par type en 15 minutes ; rien de plus de 10 minutes. Telegram indisponible : repris au signalement suivant. `vigie_private.relais` garde 2 jours le lien
+- **Sans spam** : un seul message par arrêt et par type en 15 minutes ; au plus 10 messages en 30 minutes, et 2 en
+  15 minutes pour un même appareil (les signalements en trop restent sur la carte) ; rien de plus de 10 minutes.
+  Telegram indisponible : repris au signalement suivant. `vigie_private.relais` garde 2 jours le lien
   signalement → message, sans texte ni auteur.
 - **Activer** : GitHub → Settings → Secrets and variables → Actions → *Variables* → *New repository variable*
   `TG_RELAIS` = `test` (publie dans le premier groupe de test, pour essayer) ou `groupe` (groupe de signalement), puis
@@ -345,7 +347,7 @@ Vigie.
 | `npx deno@2.9.6 run --node-modules-dir=none tools/test_visites.ts` | visites du site lues chez Cloudflare (faux Cloudflare, sans réseau) : minuit à Lausanne, requête, mise en forme, jeton refusé, filtre des robots refusé, erreurs, délai, résultat gardé 5 minutes |
 | `python3 collector/test_parser.py` | la version Python du parseur donne les mêmes résultats |
 | `python3 tools/test_network.py` | extraction du réseau sur un petit GTFS fabriqué (sens, branches, courses partielles, fusion d'arrêts) |
-| `python3 supabase/test_schema.py` | mise à jour depuis l'ancien schéma, règles d'accès, anti-spam, sens, archive anonyme, apprentissage, sur un vrai PostgreSQL |
+| `python3 supabase/test_schema.py` | mise à jour depuis l'ancien schéma, règles d'accès, anti-spam (par appareil et par réseau, adresse non falsifiable), sens, archive anonyme, apprentissage, sur un vrai PostgreSQL |
 | `python3 tools/test_tableau.py` | page Apprentissage dans Chromium, données fictives : accès privé, lien personnel, chiffres et graphiques, mise en page du téléphone à l'ordinateur, mise à jour en temps réel, clé refusée, visites de l'app (chiffres, graphiques, messages sans jeton ou si Cloudflare refuse) (après `python3 tools/build_app.py`) |
 
 La CI (`.github/workflows/ci.yml`) les lance à chaque push, avec une base PostgreSQL 17 jetable.
@@ -358,7 +360,7 @@ La CI (`.github/workflows/ci.yml`) les lance à chaque push, avec une base Postg
 
 ## Données et cadre légal
 
-- Seuls le type, l'arrêt, la ligne, le sens et l'heure sont publics, pour l'app comme pour le groupe Telegram (dont le bot n'enregistre ni le texte ni l'auteur des messages ; pour relier deux messages qui se suivent, il garde 30 minutes au plus une empreinte salée de l'auteur, dans un schéma privé). L'identifiant d'appareil sert uniquement à l'anti-spam, reste dans un schéma privé et disparaît après 1 heure. Après 48 h, un signalement est anonymisé (sans empreinte, heure à la minute) et gardé pour apprendre la vitesse des contrôles ; seules les moyennes par ligne sont publiques. Détails : `web/confidentialite.html`.
+- Seuls le type, l'arrêt, la ligne, le sens et l'heure sont publics, pour l'app comme pour le groupe Telegram (dont le bot n'enregistre ni le texte ni l'auteur des messages ; pour relier deux messages qui se suivent, il garde 30 minutes au plus une empreinte salée de l'auteur, dans un schéma privé). L'identifiant d'appareil et une empreinte salée de l'adresse IP servent uniquement à l'anti-spam (par appareil : 2 signalements par minute, 15 par jour ; par connexion : 10 en 10 minutes, 30 par heure ; l'app attend 30 s entre deux envois) ; ils restent dans un schéma privé, 24 heures pour l'identifiant, 1 heure pour l'empreinte. L'adresse est celle que pose Cloudflare (`cf-connecting-ip`), qu'un client ne peut pas inventer ; `tools/check_supabase.py` le vérifie à chaque déploiement. Après 48 h, un signalement est anonymisé (sans empreinte, heure à la minute) et gardé pour apprendre la vitesse des contrôles ; seules les moyennes par ligne sont publiques. Détails : `web/confidentialite.html`.
 - En Suisse, signaler des contrôleurs n'est pas interdit en soi, contrairement à la France. L'app refuse volontairement photos, descriptions et texte libre pour protéger les agents.
 - Fond de carte épuré par défaut : [OpenFreeMap](https://openfreemap.org) (styles Positron et Dark, gratuits, sans clé ni limite), © OpenMapTiles, données © contributeurs OpenStreetMap. Quelques couches sont masquées et recolorées dans `web/index.template.html` (`FOND_HIDE`, `FOND_PAINT`).
 - Plan des lignes en option (légende de l'app) : [ÖPNVKarte](https://öpnvkarte.de) (memomaps.de, CC BY-SA). memomaps demande d'héberger soi-même la carte en cas de fort trafic.

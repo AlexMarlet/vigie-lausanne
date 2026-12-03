@@ -954,8 +954,10 @@ button { font: inherit; color: inherit; cursor: pointer; }
 
       const send = el("button", { type: "button", class: "primary", disabled: true }, "Envoyer le signalement");
       const why = el("p", { class: "hint", hidden: true });
+      const majEnvoi = selonPause(send, "Envoyer le signalement", () => !!form.stopId && state.canWrite !== false,
+        (s) => "Prochain signalement dans " + s + " s");
       const sync = () => {
-        send.disabled = !form.stopId || state.canWrite === false;
+        majEnvoi();
         why.hidden = state.canWrite !== false;
         why.textContent = "Cette page est en lecture seule pour toi : demande l'accès « Contributeur » pour pouvoir signaler.";
       };
@@ -983,7 +985,37 @@ button { font: inherit; color: inherit; cursor: pointer; }
   }
 
   // ---------- envoi ----------
+  // Un signalement toutes les 30 secondes au plus depuis l'app (la base en accepte 2 par minute et 15 par jour) : les
+  // boutons d'envoi restent grisés, avec le temps restant, plutôt que de se faire refuser par la base.
+  const PAUSE_ENVOI = 30000;
+  let finPause = 0;
+  const pauseRestante = () => Math.max(0, Math.ceil((finPause - Date.now()) / 1000));
+  // Grise btn pendant la pause, avec le décompte, puis lui rend son texte. libre() : le bouton est-il utilisable hors
+  // pause ? Rend la fonction de mise à jour (à rappeler quand libre() change).
+  function selonPause(btn, texte, libre = () => true, enAttente = (s) => texte + " · " + s + " s") {
+    let vu = false, t = null;
+    const maj = () => {
+      clearTimeout(t);
+      if (btn.isConnected) vu = true; else if (vu) return;   // fiche fermée : plus rien à mettre à jour
+      const s = pauseRestante();
+      btn.disabled = s > 0 || !libre();
+      btn.textContent = s > 0 ? enAttente(s) : texte;
+      if (s > 0) t = setTimeout(maj, 1000);
+    };
+    maj();
+    return maj;
+  }
+  const enPause = (btn) => { selonPause(btn, btn.textContent); return btn; };
+
   async function submit(r) {
+    const reste = pauseRestante();
+    if (reste > 0) { toast("Un signalement toutes les 30 secondes : réessaie dans " + reste + " s."); return false; }
+    const ok = await envoyer(r);
+    if (ok) finPause = Date.now() + PAUSE_ENVOI;
+    return ok;
+  }
+
+  async function envoyer(r) {
     // sens : identifiant du terminus ; rang de l'arrêt dans ce sens (sert à apprendre la vitesse des contrôles)
     const way = r.line && r.dir ? C.directionsAt(NET, r.line, r.stopId).find((w) => w.dir.id === r.dir) : null;
     const doc = { kind: r.kind, sub: r.sub || null, of: r.of || null, stopId: r.stopId, line: r.line || null,
@@ -1005,7 +1037,8 @@ button { font: inherit; color: inherit; cursor: pointer; }
         ({ error } = await state.sb.rpc("signaler", args));    // base pas encore mise à jour (schema.sql) : sans le sens
       }
       if (!error) { toast(r.kind === "fin" ? "Merci, c'est noté." : "Signalement envoyé"); if (state.pull) state.pull(); return true; }
-      if (/Trop de signalements/.test(error.message || "")) { toast("Trop de signalements d'affilée : réessaie dans quelques minutes."); return false; }
+      // limites de la base (2 par minute, 15 par jour, par réseau) : son message, tel quel ; rien de gardé pour plus tard
+      if (/Trop de signalements/.test(error.message || "")) { toast(error.message); return false; }
       toast("Envoi impossible pour l'instant : gardé sur cet appareil.");
     }
     state.local.push(Object.assign({ id: "loc" + Date.now() }, doc));
@@ -1052,8 +1085,8 @@ button { font: inherit; color: inherit; cursor: pointer; }
       // d'abord les actions, puis les explications
       const withLine = cl.reports.find((x) => x.line) || {};
       const row = el("div", { class: "row" },
-        el("button", { type: "button", class: "secondary", onclick: async () => { if (await submit({ kind: cl.kind, sub: cl.subs[0] || null, stopId: cl.stopId, line: withLine.line || null, dir: withLine.dir || null })) render(); } }, isP ? "Toujours en cours" : "Toujours là"),
-        el("button", { type: "button", class: "secondary", onclick: async () => { if (await submit({ kind: "fin", of: cl.kind, stopId: cl.stopId, line: null })) render(); } }, isP ? "C'est rétabli" : "Plus là"));
+        enPause(el("button", { type: "button", class: "secondary", onclick: async () => { if (await submit({ kind: cl.kind, sub: cl.subs[0] || null, stopId: cl.stopId, line: withLine.line || null, dir: withLine.dir || null })) render(); } }, isP ? "Toujours en cours" : "Toujours là")),
+        enPause(el("button", { type: "button", class: "secondary", onclick: async () => { if (await submit({ kind: "fin", of: cl.kind, stopId: cl.stopId, line: null })) render(); } }, isP ? "C'est rétabli" : "Plus là")));
       box.append(title, conf, row, facts);
       if (cl.movedTo) box.append(el("div", { class: "cleared" }, "Revus à " + stopName(cl.movedTo) + " " + ago(cl.movedAt, now) + ", plus loin sur la ligne : ils sont probablement partis d'ici."));
       if (cl.lastClear) box.append(el("div", { class: "cleared" }, "Départ signalé " + ago(cl.lastClear, now) + " : les signalements plus anciens comptent moins."));
@@ -1116,10 +1149,10 @@ button { font: inherit; color: inherit; cursor: pointer; }
         el("div", { class: "row" },
           // le sens n'est enregistré que s'il est sans ambiguïté ici (sur un tronc commun à deux branches, le
           // déplacement le confirme pour les deux) ; après l'envoi, la fiche se ferme : la carte montre le nouveau point
-          el("button", { type: "button", class: "secondary", onclick: async () => {
-            if (await submit({ kind: "controle", stopId, line: e.line, dir: seenDir(e, stopId) })) { closeSheet(); render(); } } }, "Je les vois ici"),
-          el("button", { type: "button", class: "secondary", onclick: async () => {
-            if (await submit({ kind: "fin", of: "controle", stopId, line: null })) { closeSheet(); render(); } } }, "Pas ici")),
+          enPause(el("button", { type: "button", class: "secondary", onclick: async () => {
+            if (await submit({ kind: "controle", stopId, line: e.line, dir: seenDir(e, stopId) })) { closeSheet(); render(); } } }, "Je les vois ici")),
+          enPause(el("button", { type: "button", class: "secondary", onclick: async () => {
+            if (await submit({ kind: "fin", of: "controle", stopId, line: null })) { closeSheet(); render(); } } }, "Pas ici"))),
         el("p", { class: "facts" }, "Signalés à ", el("strong", { text: stopName(e.from) }), " " + ago(e.at, now) + " sur la ligne " + e.line + ". " + why),
         el("p", { class: "facts", text: "Sur cette ligne, les contrôleurs avancent " + speedText(e.line) + "." }),
         (e.main || !e.dirKnown) && zone.length ? el("p", { class: "facts" }, "Zone la plus probable maintenant" + (e.dirKnown ? "" : " dans ce sens") + " : ", el("strong", { text: zone[0] === zone[1] ? zone[0] : zone[0] + " – " + zone[1] }), ".") : null,
@@ -1278,7 +1311,7 @@ button { font: inherit; color: inherit; cursor: pointer; }
   let toastTimer = null;
   function toast(msg) {
     const t = $("#toast"); t.textContent = msg; t.hidden = false;
-    clearTimeout(toastTimer); toastTimer = setTimeout(() => { t.hidden = true; }, 2800);
+    clearTimeout(toastTimer); toastTimer = setTimeout(() => { t.hidden = true; }, Math.max(2800, msg.length * 55));   // le temps de lire
   }
 
   // ---------- boutons ----------
