@@ -1,8 +1,8 @@
 name: Aperçu du lien
 
 # Image d'aperçu de https://vigie-lausanne.ch quand on partage le lien (Telegram, WhatsApp…) : la carte de l'app avec
-# des signalements de démonstration (tools/apercu.py), en clair et en sombre (artefact « apercu », à regarder).
-# « publier » enregistre la version choisie dans web/apercu.jpg et redéploie le site. Telegram garde les aperçus en
+# des signalements de démonstration (tools/apercu.py), en clair et en sombre : à regarder dans l'artefact « apercu » ou
+# sur la branche apercu-essai. « publier » enregistre la version choisie dans web/apercu.jpg et redéploie le site. Telegram garde les aperçus en
 # cache : pour le rafraîchir, envoyer le lien à @WebpageBot.
 
 on:
@@ -55,6 +55,19 @@ jobs:
           name: apercu
           path: apercu
           retention-days: 14
+      - name: Essais visibles sur GitHub (branche apercu-essai, refaite à chaque essai)
+        if: ${{ !inputs.publier }}
+        run: |
+          git config --global user.name "github-actions[bot]"
+          git config --global user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git worktree add -q --detach ../essai
+          cd ../essai
+          git switch -q --orphan apercu-essai
+          cp "$GITHUB_WORKSPACE"/apercu/*.jpg .
+          git add apercu-clair.jpg apercu-sombre.jpg
+          git commit -q -m "Aperçu du lien : essais (clair et sombre)"
+          git push -q --force origin apercu-essai
+          echo "::notice title=Aperçu::essais à regarder : https://github.com/$GITHUB_REPOSITORY/tree/apercu-essai"
       - name: Enregistrer dans le site et redéployer
         if: inputs.publier
         env:
