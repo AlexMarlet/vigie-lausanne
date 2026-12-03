@@ -62,6 +62,43 @@ def http(url):
         return None, None, None, str(getattr(e, "reason", e)).encode()
 
 
+# Robots des messageries qui lisent la page pour faire l'aperçu d'un lien partagé (og:image)
+ROBOTS_APERCU = {
+    "WhatsApp": "WhatsApp/2.24.24.80 A",
+    "Telegram": "TelegramBot (like TwitterBot)",
+    "Facebook": "facebookexternalhit/1.1 (+http://www.facebook.com/externalhit_uatext.php)",
+}
+
+
+def lire(url, ua):
+    """(statut HTTP, type de contenu, contenu) avec ce User-Agent ; statut None sans réponse."""
+    req = urllib.request.Request(url, headers={"User-Agent": ua})
+    try:
+        with urllib.request.urlopen(req, timeout=20) as r:
+            return r.status, r.headers.get("Content-Type") or "", r.read(2_000_000)
+    except urllib.error.HTTPError as e:
+        return e.code, e.headers.get("Content-Type") or "", b""
+    except (urllib.error.URLError, OSError, ValueError):
+        return None, "", b""
+
+
+def apercu_lien():
+    """Ce que voit chaque robot : la page, son og:image, puis l'image (moins de 300 Ko pour WhatsApp)."""
+    morceaux = []
+    for nom, ua in ROBOTS_APERCU.items():
+        st, _, page = lire(f"https://{DOMAINE}/", ua)
+        m = re.search(rb'<meta property="og:image" content="([^"]+)"', page)
+        if st != 200 or not m:
+            morceaux.append(f"{nom} ✗ page {'HTTP ' + str(st) if st else 'sans réponse'}" + ("" if st != 200 else ", sans og:image"))
+            continue
+        img = m.group(1).decode().replace("&amp;", "&")
+        st2, typ, data = lire(img, ua)
+        ok = st2 == 200 and typ.startswith("image/") and 0 < len(data) <= 300_000
+        morceaux.append(f"{nom} {'✓' if ok else '✗'} `{img.rsplit('/', 1)[-1]}` "
+                        f"({'HTTP ' + str(st2) if st2 else 'sans réponse'}, {typ.split(';')[0] or '?'}, {len(data) // 1024} Ko)")
+    return " · ".join(morceaux)
+
+
 def version(base):
     """Version de l'app servie (VERSION du service worker), ou None."""
     statut, _, _, corps = http(base + "sw.js")
@@ -218,6 +255,8 @@ def main():
         # Web Analytics : Cloudflare ajoute son code de comptage (beacon) dans la page d'accueil quand il est activé
         compteur = b"cloudflareinsights.com" in accueil or b"/cdn-cgi/rum" in accueil
         dire(f"| Statistiques de visite (Web Analytics) | {'✓ code de comptage présent dans la page' if compteur else '✗ pas de code de comptage dans la page (Workers & Pages → vigie-lausanne → Metrics → Web Analytics)'} |")
+    if statut == 200:
+        dire(f"| Aperçu du lien, vu par les messageries | {apercu_lien()} |")
     # Les lignes ci-dessus passent par des résolveurs qui gardent les adresses en cache (jusqu'à 1 h après un
     # changement). Celle-ci demande l'adresse au serveur DNS du domaine : c'est ce que voit un nouveau visiteur.
     cache, d_statut = None, None
