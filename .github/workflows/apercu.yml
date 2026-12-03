@@ -1,0 +1,76 @@
+name: Aperçu du lien
+
+# Image d'aperçu de https://vigie-lausanne.ch quand on partage le lien (Telegram, WhatsApp…) : la carte de l'app avec
+# des signalements de démonstration (tools/apercu.py), en clair et en sombre (artefact « apercu », à regarder).
+# « publier » enregistre la version choisie dans web/apercu.jpg et redéploie le site. Telegram garde les aperçus en
+# cache : pour le rafraîchir, envoyer le lien à @WebpageBot.
+
+on:
+  workflow_dispatch:
+    inputs:
+      publier:
+        description: "Enregistrer l'image dans le site et redéployer"
+        type: boolean
+        default: false
+      theme:
+        description: "Version publiée"
+        type: choice
+        options: [clair, sombre]
+        default: clair
+
+permissions:
+  contents: write
+  actions: write
+
+concurrency:
+  group: apercu
+  cancel-in-progress: false
+
+jobs:
+  apercu:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - run: npm ci
+      - name: Site local (démo seule, sans les vrais signalements)
+        run: VIGIE_OFFLINE=1 python3 tools/build_app.py
+      - name: Navigateur
+        run: |
+          pip install playwright==1.63.0 pillow==12.3.0
+          python -m playwright install --with-deps chromium || python -m playwright install chromium
+      - name: Photos de la carte
+        run: |
+          mkdir -p apercu
+          python3 tools/apercu.py apercu/apercu-clair.jpg
+          python3 tools/apercu.py apercu/apercu-sombre.jpg --sombre
+      - uses: actions/upload-artifact@v7
+        with:
+          name: apercu
+          path: apercu
+          retention-days: 14
+      - name: Enregistrer dans le site et redéployer
+        if: inputs.publier
+        env:
+          GH_TOKEN: ${{ github.token }}
+          THEME: ${{ inputs.theme }}
+        run: |
+          cp "apercu/apercu-$THEME.jpg" web/apercu.jpg
+          if git diff --quiet -- web/apercu.jpg && git ls-files --error-unmatch web/apercu.jpg >/dev/null 2>&1; then
+            echo "::notice title=Aperçu::image inchangée"
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add web/apercu.jpg
+          git commit -m "Aperçu du lien : nouvelle image de la carte ($THEME)"
+          git pull --rebase origin main
+          git push origin HEAD:main
+          gh workflow run pages.yml --ref main
+          echo "::notice title=Aperçu::image enregistrée, redéploiement lancé ; Telegram : envoyer le lien à @WebpageBot"

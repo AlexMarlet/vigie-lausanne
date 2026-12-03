@@ -179,6 +179,12 @@ async def main(url):
             await page.wait_for_timeout(10000)
         check(resp is not None and resp.ok, f"page d'accueil servie (HTTP {resp.status if resp else '—'})")
         check(await page.title() == "Vigie Lausanne", "titre « Vigie Lausanne »")
+        # aperçu du lien (Telegram, WhatsApp…) : l'image doit répondre, et peser moins de 300 Ko (limite de WhatsApp)
+        og = await page.get_attribute('meta[property="og:image"]', "content") or ""
+        img = await page.request.get(og) if og else None
+        poids = len(await img.body()) if img is not None and img.ok else 0
+        check(img is not None and img.ok and (img.headers.get("content-type") or "").startswith("image/") and 0 < poids <= 300_000,
+              f"aperçu du lien : {og.rsplit('/', 1)[-1] or 'absent'} ({poids // 1024} Ko)")
 
         status = ""
         for _ in range(30):                       # jusqu'à 15 s pour joindre Supabase

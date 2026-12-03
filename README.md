@@ -152,6 +152,13 @@ Sans ces secrets, le déploiement échoue et dit lequel manque.
 
 **Changement d'hébergeur (novembre–décembre 2026).** Le site était sur GitHub Pages. Le 30 novembre, la zone DNS est passée chez Cloudflare (le domaine reste enregistré chez Infomaniak) et le domaine a basculé sans coupure vers Cloudflare Pages ; le 3 décembre, GitHub Pages a été retiré du déploiement puis dépublié. Le même jour, DNSSEC a été activé chez Cloudflare (DNS → Settings → *Enable DNSSEC*) : Cloudflare signe la zone et publie un enregistrement CDS, que le registre .ch transforme lui-même en enregistrement DS après plus de trois jours sans changement (rien à recopier chez Infomaniak). Pendant ce temps, ne rien changer aux réglages DNSSEC de Cloudflare : le compteur repartirait à zéro. Pour désactiver DNSSEC plus tard (par exemple pour changer à nouveau de serveurs DNS), retirer d'abord le DS au registre, puis la signature chez Cloudflare, jamais dans l'autre ordre.
 
+**Aperçu du lien.** Quand on partage https://vigie-lausanne.ch (Telegram, WhatsApp…), l'aperçu montre `web/apercu.jpg` :
+la carte du centre de Lausanne avec des signalements de démonstration (1200 × 630, moins de 300 Ko pour WhatsApp). Pour
+la refaire (nouveau style de carte…) : Actions → **Aperçu du lien** → *Run workflow* ; il photographie l'app en clair
+et en sombre (`tools/apercu.py`, artefact « apercu ») et, avec « publier », enregistre la version choisie puis
+redéploie. Telegram garde les aperçus en cache : envoyer le lien à [@WebpageBot](https://t.me/WebpageBot) pour le
+rafraîchir.
+
 Le workflow **Hébergement** (`tools/hebergement.py`) tourne toutes les 6 heures et à la demande : serveurs DNS, DNSSEC, hébergeur qui répond (avec et sans cache DNS), redirections de www et du http, adresse technique pages.dev, compteur de visites, et ce qui reste à faire. Il échoue, et GitHub envoie un e-mail, si le site ne répond plus ou si un enregistrement DS revient au registre sans que la zone soit signée.
 
 ## Bot Telegram

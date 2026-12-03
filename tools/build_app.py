@@ -57,6 +57,7 @@ VENDOR = {  # node_modules -> dist/vendor
 }
 # page privée du tableau d'apprentissage (web/apprentissage/ -> dist/apprentissage/), hors du cache de l'app
 DASHBOARD = "apprentissage"
+APERCU = "apercu.jpg"            # image d'aperçu du lien (og:image), produite par tools/apercu.py
 DASHBOARD_D3 = "d3/dist/d3.min.js"
 GOOGLE_FONTS = (
     '<link rel="preconnect" href="https://fonts.googleapis.com">\n'
@@ -301,6 +302,9 @@ def main() -> None:
     shutil.copytree(WEB / "icons", dist / "icons")
     shutil.copy(WEB / "manifest.webmanifest", dist / "manifest.webmanifest")
     shutil.copy(WEB / "_headers", dist / "_headers")      # en-têtes Cloudflare Pages (hors cache de l'app)
+    apercu = WEB / "apercu.jpg"                             # image d'aperçu du lien : la carte (tools/apercu.py)
+    if apercu.exists():
+        shutil.copy(apercu, dist / APERCU)
     for src, name in VENDOR.items():
         shutil.copy(NM / src, dist / "vendor" / name)
     for src, name in FONTS.items():
@@ -316,10 +320,22 @@ def main() -> None:
     )
     og = ""
     if site:
+        # aperçu du lien (Telegram, WhatsApp…) : la carte, en grand ; ?v= change avec l'image, pour que les
+        # applications qui gardent l'ancienne en cache la rechargent. Sans image : le logo, en petit.
+        if (dist / APERCU).exists():
+            v = hashlib.sha256((dist / APERCU).read_bytes()).hexdigest()[:8]
+            img = (f'<meta property="og:image" content="{html.escape(site)}/{APERCU}?v={v}">\n'
+                   f'<meta property="og:image:type" content="image/jpeg">\n'
+                   f'<meta property="og:image:width" content="1200">\n<meta property="og:image:height" content="630">\n'
+                   f'<meta property="og:image:alt" content="Carte de Lausanne avec les contrôles et perturbations signalés sur les lignes tl">\n'
+                   f'<meta name="twitter:card" content="summary_large_image">\n'
+                   f'<meta name="twitter:image" content="{html.escape(site)}/{APERCU}?v={v}">')
+        else:
+            img = f'<meta property="og:image" content="{html.escape(site)}/icons/icon-512.png">'
         og = ("\n" + f'<meta property="og:title" content="Vigie Lausanne">\n'
               f'<meta property="og:description" content="Contrôles et perturbations signalés en direct sur le réseau du Grand Lausanne.">\n'
-              f'<meta property="og:type" content="website">\n<meta property="og:url" content="{html.escape(site)}/">\n'
-              f'<meta property="og:image" content="{html.escape(site)}/icons/icon-512.png">')
+              f'<meta property="og:type" content="website">\n<meta property="og:site_name" content="Vigie Lausanne">\n'
+              f'<meta property="og:locale" content="fr_CH">\n<meta property="og:url" content="{html.escape(site)}/">\n' + img)
     app_head = (common_head + "\n"
                 '<link rel="manifest" href="manifest.webmanifest">\n'
                 '<meta name="mobile-web-app-capable" content="yes">\n'
@@ -350,8 +366,9 @@ def main() -> None:
     write_dashboard(dist, bundle["data"], config, common_head)
 
     # service worker : cache versionné par le contenu de l'app (la page privée du tableau n'y entre pas, ni les
-    # fichiers de réglage de l'hébergeur comme _headers, que Cloudflare ne sert pas)
-    files = sorted(p for p in dist.rglob("*") if p.is_file() and not p.name.endswith(".txt")
+    # fichiers de réglage de l'hébergeur comme _headers, que Cloudflare ne sert pas, ni l'image d'aperçu du lien,
+    # inutile dans l'app)
+    files = sorted(p for p in dist.rglob("*") if p.is_file() and not p.name.endswith(".txt") and p.name != APERCU
                    and not p.name.startswith("_") and p.relative_to(dist).parts[0] != DASHBOARD)
     digest = hashlib.sha256()
     for p in files:
