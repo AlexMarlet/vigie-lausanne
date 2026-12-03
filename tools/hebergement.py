@@ -1,15 +1,13 @@
 """
-Où en est le passage de GitHub Pages à Cloudflare Pages ? Lecture seule : rien n'est modifié.
+État de l'hébergement de vigie-lausanne.ch (Cloudflare Pages, DNS chez Cloudflare). Lecture seule : rien n'est modifié.
     python3 tools/hebergement.py [vigie-lausanne.ch]
 
-Lancé à la demande par le workflow « Hébergement » (Actions → Hébergement → Run workflow) : le résumé du run
-montre les serveurs DNS, DNSSEC, les enregistrements du domaine, l'hébergeur qui répond, les redirections de www
-et du http, la copie Cloudflare (vigie-lausanne.pages.dev), puis l'étape suivante du plan de migration.
+Lancé par le workflow « Hébergement », toutes les 6 heures et à la demande (Actions → Hébergement → Run workflow) :
+le résumé du run montre les serveurs DNS, DNSSEC, les enregistrements du domaine, l'hébergeur qui répond (avec et
+sans cache DNS), les redirections de www et du http, l'adresse technique vigie-lausanne.pages.dev, l'ancien site
+GitHub Pages (dépublié à l'étape 9), le compteur de visites, puis ce qui reste à faire. Le run échoue, et GitHub
+envoie un e-mail, si le site ne répond plus ou si DNSSEC revient sans correspondre aux serveurs DNS du domaine.
 Le DNS est lu en DNS-over-HTTPS (dns.google), comme le verrait n'importe quel visiteur.
-
-Tant que le DNS est chez Infomaniak, il écrit aussi zone-cloudflare.txt : la zone recopiée telle quelle depuis le
-serveur DNS d'Infomaniak (dig), au format à importer dans Cloudflare (DNS → Records → Import and Export), toutes
-les entrées en « DNS only ». Le workflow la joint au run (artefact « zone-cloudflare »).
 """
 from __future__ import annotations
 
@@ -30,13 +28,7 @@ PROPRIO = (os.environ.get("GITHUB_REPOSITORY_OWNER") or "alexmarlet").lower()
 UA = "vigie-hebergement (+https://github.com/AlexMarlet/vigie-lausanne)"
 TYPES = {"A": 1, "NS": 2, "CNAME": 5, "MX": 15, "TXT": 16, "AAAA": 28, "DS": 43, "CAA": 257}
 HEBERGEURS = {"github.com": "GitHub Pages", "cloudflare": "Cloudflare"}
-# Entrées de la zone chez Infomaniak (capture du 23.11.2026), hors NS du domaine que Cloudflare remplace par les
-# siens : site (GitHub), e-mail Infomaniak (MX, SPF, DKIM, DMARC, SRV, configuration auto), vérification GitHub.
-ZONE = [("@", ("A", "AAAA", "MX", "TXT")), ("www", ("CNAME",)), ("autoconfig", ("CNAME",)),
-        ("autodiscover", ("CNAME",)), ("_dmarc", ("TXT",)), ("20261024._domainkey", ("TXT",)),
-        (f"_github-pages-challenge-{PROPRIO}", ("TXT",))] + [
-        (f"_{s}._tcp", ("SRV",)) for s in ("imap", "imaps", "pop3", "pop3s", "submission", "submissions")]
-FICHIER_ZONE = "zone-cloudflare.txt"
+DEPOT = (os.environ.get("GITHUB_REPOSITORY") or "AlexMarlet/vigie-lausanne").split("/")[-1]
 sortie: list[str] = []
 
 
@@ -125,16 +117,15 @@ def direct(url, serveur):
             lieu.group(1) if lieu else None)
 
 
-def zone_cloudflare(serveur):
-    """Lignes de la zone au format BIND, lues sur le serveur qui fait autorité (valeurs exactes, TXT longs compris).
-    A, AAAA et CNAME sont marqués « DNS only » : ils pointent encore vers GitHub jusqu'à la bascule."""
-    lignes = []
-    for nom, types in ZONE:
-        fqdn = f"{DOMAINE}." if nom == "@" else f"{nom}.{DOMAINE}."
-        for type_ in types:
-            suffixe = " ; cf_tags=cf-proxied:false" if type_ in ("A", "AAAA", "CNAME") else ""
-            lignes += [ligne + suffixe for ligne in dig_lignes(serveur, fqdn, type_)]
-    return lignes
+def github_pages():
+    """L'ancien site GitHub Pages est-il encore publié ? True : son adresse github.io renvoie vers le domaine ;
+    False : 404, dépublié (étape 9) ; None : réponse inattendue. → (état, texte pour le tableau)"""
+    statut, _, fin, _ = http(f"https://{PROPRIO}.github.io/{DEPOT}/")
+    if statut == 404:
+        return False, "✓ dépublié"
+    if statut and fin and urllib.parse.urlsplit(fin).hostname == DOMAINE:
+        return True, f"encore publié (son adresse {PROPRIO}.github.io renvoie vers {DOMAINE})"
+    return None, f"état inconnu ({'HTTP ' + str(statut) if statut else 'pas de réponse'})"
 
 
 def dnssec_detail(serveurs):
@@ -180,11 +171,9 @@ def main():
                    f"activé{' et validé' if valide else ''} (enregistrement DS au registre)" if ds else
                    "inconnu (lecture impossible)" if statut_ds is None else "désactivé")
     dire(f"| DNSSEC | {etat_dnssec} |")
-    cds_actif = False
     ds_reg, cles = [], []
     if shutil.which("dig") and ns:
         ds_reg, ttl, cles, cds, suppression, debut = dnssec_detail(ns)
-        cds_actif = bool(cds) and not suppression
         signe = f", signé depuis le {debut}" if debut else ""
         dire(f"| DNSSEC en détail | registre .{DOMAINE.rsplit('.', 1)[-1]} : "
              f"{f'DS ×{len(ds_reg)} (durée en cache {ttl} s{signe})' if ds_reg else 'aucun DS'} · {ns[0]} : "
@@ -217,10 +206,12 @@ def main():
     dire(f"| Site https://{DOMAINE}/ | {'HTTP ' + str(statut) + ' · servi par **' + str(servi) + '**' if statut else '✗ pas de réponse'} |")
     dire(f"| www → {DOMAINE} | {'✓' if www_ok else '✗ ' + (www_fin or 'pas de réponse')} |")
     dire(f"| http → https | {'✓' if https_ok else '✗ ' + (http_fin or 'pas de réponse')} |")
-    dire(f"| Copie Cloudflare {COPIE} | {'✓ en ligne' if statut_copie == 200 else '✗ ' + (f'HTTP {statut_copie}' if statut_copie else 'pas encore déployée')} |")
+    dire(f"| Adresse technique {COPIE} | {'✓ en ligne' if statut_copie == 200 else '✗ ' + (f'HTTP {statut_copie}' if statut_copie else 'pas de réponse')} |")
     if v_site and v_copie:
         meme = "✓ même version" if v_site == v_copie else "≠ versions différentes (relance Déploiement)"
-        dire(f"| Version de l'app (site / copie) | `{v_site}` / `{v_copie}` · {meme} |")
+        dire(f"| Version de l'app (domaine / adresse technique) | `{v_site}` / `{v_copie}` · {meme} |")
+    pages_github, texte_github = github_pages()
+    dire(f"| Ancien site GitHub Pages | {texte_github} |")
     if statut == 200 and servi == "Cloudflare":
         # Web Analytics : Cloudflare ajoute son code de comptage (beacon) dans la page d'accueil quand il est activé
         compteur = b"cloudflareinsights.com" in accueil or b"/cdn-cgi/rum" in accueil
@@ -252,57 +243,36 @@ def main():
              f"l'ancienne adresse chez **{cache}** (une heure au plus).")
         dire()
 
-    if casse:
-        suite = ("⚠️ Le domaine ne répond plus : DNSSEC est encore actif alors que les serveurs DNS ont changé. "
-                 "Désactive DNSSEC tout de suite dans le tableau de bord du domaine chez Infomaniak.")
+    repond = statut == 200 or d_statut == 200
+    if casse or (ds_reg and not cles):
+        suite = ("⚠️ DNSSEC est actif au registre .ch mais la zone n'est pas signée par les serveurs DNS du domaine : "
+                 "le domaine ne répond plus pour une partie des visiteurs. Désactive DNSSEC tout de suite chez Infomaniak "
+                 "(page du domaine → Options → DNSSEC). Pour l'étape 10, l'ordre est : Cloudflare d'abord, Infomaniak ensuite.")
+    elif not repond:
+        suite = (f"⚠️ Le site ne répond pas correctement ({'HTTP ' + str(statut) if statut else 'pas de réponse'}) : regarde "
+                 "Cloudflare Workers & Pages → vigie-lausanne → Deployments, et le dernier run du workflow Déploiement.")
     elif servi == "Cloudflare":
         if not www_ok:
-            suite = "Étape 8 (fin) : fais renvoyer www vers le domaine principal (redirection dans Cloudflare)."
+            suite = "Fais renvoyer www vers le domaine principal (règle de redirection dans Cloudflare)."
         elif not https_ok:
             suite = "Active « Always Use HTTPS » dans Cloudflare (SSL/TLS → Edge Certificates)."
+        elif pages_github:
+            suite = ("Étape 9 (fin) : dépublie l'ancien site GitHub Pages : GitHub → dépôt → Settings → Pages → « ⋯ » "
+                     "à côté de « Your site is live at » → Unpublish site. Le déploiement n'y envoie plus rien.")
+        elif not ds and cles:
+            suite = ("Étape 10 (suite) : Cloudflare signe la zone. Recopie maintenant l'enregistrement DS de Cloudflare "
+                     "chez Infomaniak (page du domaine → DNSSEC). Envoie une capture à Claude avant de valider.")
         elif not ds:
-            suite = ("Étapes 9 et 10 : trois jours après la bascule, demande à Claude de retirer GitHub Pages du "
-                     "déploiement, puis réactive DNSSEC (dans Cloudflare, puis l'enregistrement DS chez Infomaniak).")
+            suite = ("Étape 10 : réactive DNSSEC, dans Cloudflare d'abord (DNS → Settings → Enable DNSSEC), puis "
+                     "recopie l'enregistrement DS chez Infomaniak. Envoie une capture à Claude avant de valider.")
         else:
             suite = "Migration terminée : le site est servi par Cloudflare et DNSSEC est actif. ✓"
-    elif servi == "GitHub Pages":
-        if prov == "Cloudflare":
-            suite = ("Étapes 7 et 8 : attends que Cloudflare affiche le domaine actif et le certificat Universal SSL "
-                     "actif (SSL/TLS → Edge Certificates), puis fais la bascule à une heure creuse.")
-        elif prov.startswith("mélange"):
-            suite = "Changement de serveurs DNS en cours (jusqu'à 24 h). Relance ce contrôle plus tard."
-        else:
-            restes = []
-            if ds:
-                restes.append("étape 1 : désactive DNSSEC chez Infomaniak, puis attends au moins 24 h"
-                              + (" (Infomaniak publie un CDS : le registre .ch remet DNSSEC tout seul après 3 jours, "
-                                 "le jour J doit donc venir avant)" if cds_actif else ""))
-            if statut_copie != 200:
-                restes.append("étape 3 : prépare Cloudflare (compte, jeton, 2 secrets GitHub), puis relance Déploiement")
-            suite = ("À faire avant le jour J — " + " ; ".join(restes) + "." if restes else
-                     "Prêt pour le jour J (étapes 5 à 8), à condition que DNSSEC soit désactivé depuis au moins 24 h"
-                     + (" et au plus 2 jours : Infomaniak publie un CDS, le registre .ch remet DNSSEC tout seul après "
-                        "3 jours" if cds_actif else "") + ".")
+    elif statut:
+        suite = (f"Le site n'est pas servi par Cloudflare ({servi}) : vérifie dans Cloudflare Workers & Pages → "
+                 "vigie-lausanne → Custom domains, et DNS → Records.")
     else:
-        suite = "Le site ne répond pas en HTTPS : vérifie les derniers changements DNS (ou attends le certificat)."
+        suite = "Le site ne répond pas en HTTPS : vérifie les derniers changements dans Cloudflare (DNS, domaine du projet)."
     dire(f"**Étape suivante :** {suite}")
-    if mx and prov != "Infomaniak":
-        dire()
-        dire("Le domaine reçoit des e-mails (MX) : vérifie que les entrées MX et TXT ci-dessus existent aussi dans Cloudflare.")
-    if prov == "Infomaniak" and ns and shutil.which("dig"):
-        lignes = zone_cloudflare(ns[0])
-        # en-tête en ASCII : l'importeur de Cloudflare n'a besoin que des lignes, autant ne lui donner rien d'exotique
-        entete = [f"; Zone {DOMAINE} lue sur {ns[0]} : {len(lignes)} entrees a importer dans Cloudflare",
-                  "; (DNS > Records > Import and Export). A, AAAA et CNAME en DNS only (cf_tags)."]
-        with open(FICHIER_ZONE, "w", encoding="utf-8") as f:
-            f.write("\n".join(entete + lignes) + "\n")
-        dire()
-        dire(f"### Zone à importer dans Cloudflare ({len(lignes)} entrées, fichier joint « zone-cloudflare »)")
-        dire()
-        dire("```text")
-        for ligne in entete + lignes:
-            dire(ligne)
-        dire("```")
     print(f"::notice title=Étape suivante::{suite}", flush=True)
 
     # Surveillance (toutes les 6 h) : le run échoue, et GitHub envoie un e-mail, si le site ne répond plus ou si

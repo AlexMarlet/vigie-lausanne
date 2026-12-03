@@ -3,11 +3,12 @@ Test du site en ligne, en lecture seule (aucun signalement envoyé).
     pip install playwright==1.63.0 && python -m playwright install --with-deps chromium
     python3 tools/smoke_test.py https://vigie-lausanne.ch/
 
-Pour un domaine personnalisé, dit d'abord qui le sert (GitHub Pages ou Cloudflare Pages) et si www y renvoie,
+Pour un domaine personnalisé, dit d'abord qui le sert (Cloudflare Pages attendu) et si www y renvoie,
 puis ouvre l'app dans un Chrome mobile : chargement, connexion à Supabase (« en direct »), réseau complet, choix
 du sens dans le formulaire (sans rien envoyer), fond de carte, service worker, installabilité, page
 Confidentialité, page Apprentissage fermée sans clé, absence d'erreur JavaScript.
-Lancé par GitHub Actions après chaque déploiement, pour chaque hébergeur ; les résultats s'affichent en annotations.
+Lancé par GitHub Actions après chaque déploiement, sur https://vigie-lausanne.ch/ ; les résultats s'affichent en
+annotations.
 """
 import asyncio
 import ipaddress
@@ -156,8 +157,8 @@ async def main(url):
                 secure = False
             if secure:
                 url = https_url
-                print("::warning title=HTTPS::Le certificat est prêt : fais rediriger le http vers le https (GitHub : "
-                      "« Enforce HTTPS » dans Settings → Pages ; Cloudflare : « Always Use HTTPS »).", flush=True)
+                print("::warning title=HTTPS::Le certificat est prêt : fais rediriger le http vers le https (Cloudflare : "
+                      "SSL/TLS → Edge Certificates → « Always Use HTTPS »).", flush=True)
             else:
                 print("::warning title=HTTPS::Le certificat HTTPS n'est pas encore délivré (jusqu'à 24 h après le DNS). "
                       "Service worker et installation non testés.", flush=True)

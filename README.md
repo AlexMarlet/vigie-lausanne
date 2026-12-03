@@ -146,19 +146,13 @@ Le workflow **Déploiement** envoie `dist/` à Cloudflare Pages (*Direct Upload*
 3. Pousser sur `main` (ou Actions → Déploiement → Run workflow). Le premier passage crée le projet `vigie-lausanne`. Le site répond alors sur https://vigie-lausanne.pages.dev, une adresse technique non référencée par les moteurs de recherche (`web/_headers`).
 4. Domaine : pour un domaine racine comme vigie-lausanne.ch, la zone DNS doit être chez Cloudflare (le domaine reste enregistré chez Infomaniak). Projet → *Custom domains* → `vigie-lausanne.ch`. www y est renvoyé par une règle de redirection de Cloudflare.
 
-Sans ces secrets, le workflow saute Cloudflare (annotation « copie non déployée »).
+Sans ces secrets, le déploiement échoue et dit lequel manque.
 
-À chaque déploiement, `tools/check_supabase.py` vérifie en lecture seule que la table et la fonction `signaler()` existent. Une fois le site publié, `tools/smoke_test.py` ouvre chaque copie en ligne (le domaine et vigie-lausanne.pages.dev) dans un Chrome mobile. Il dit quel hébergeur sert le domaine et si www y renvoie, puis contrôle la connexion à la base, le fonctionnement hors ligne, l'installabilité et l'absence d'erreur, sans rien écrire.
+À chaque déploiement, `tools/check_supabase.py` vérifie en lecture seule que la table et la fonction `signaler()` existent. Une fois le site envoyé à Cloudflare, `tools/smoke_test.py` ouvre https://vigie-lausanne.ch/ dans un Chrome mobile. Il dit quel hébergeur sert le domaine et si www y renvoie, puis contrôle la connexion à la base, le fonctionnement hors ligne, l'installabilité et l'absence d'erreur, sans rien écrire ni compter comme une visite.
 
-**Changement d'hébergeur (en cours, novembre 2026).** GitHub Pages publie encore le même site en parallèle, et le domaine bascule sans coupure, dans cet ordre :
+**Changement d'hébergeur (novembre–décembre 2026).** Le site était sur GitHub Pages. Le 30 novembre, la zone DNS est passée chez Cloudflare (le domaine reste enregistré chez Infomaniak) et le domaine a basculé sans coupure vers Cloudflare Pages ; le 3 décembre, GitHub Pages a été retiré du déploiement puis dépublié. Reste l'étape 10 : réactiver DNSSEC, dans Cloudflare d'abord (DNS → Settings → *Enable DNSSEC*), puis en recopiant l'enregistrement DS chez Infomaniak, jamais dans l'autre ordre.
 
-| Quand | Étapes |
-|---|---|
-| Avant | 1. Désactiver DNSSEC chez Infomaniak (tableau de bord du domaine), puis attendre au moins 24 h. 2. Noter la zone DNS (Zone DNS → Vue avancée). 3. Compte, jeton et secrets Cloudflare (ci-dessus). 4. Déploiement en parallèle (`pages.yml`), la copie pages.dev est testée à chaque fois. |
-| Jour J, heure creuse | 5. Ajouter le domaine dans Cloudflare (offre Free) et laisser les entrées importées en « DNS only ». 6. Mettre les serveurs DNS de Cloudflare chez Infomaniak. 7. Attendre le domaine « Active » et le certificat Universal SSL. 8. Supprimer les entrées A/AAAA de GitHub, ajouter aussitôt le domaine au projet Pages, rediriger www, activer *Always Use HTTPS*. |
-| 3 jours après | 9. Retirer GitHub Pages de `pages.yml` (`configure-pages`, `upload-pages-artifact`, jobs `deploy` et `verify` : le test du domaine passe après `cloudflare`), puis dépublier GitHub Pages. 10. Réactiver DNSSEC dans Cloudflare, puis recopier l'enregistrement DS chez Infomaniak. |
-
-Le workflow **Hébergement** (à la demande, `tools/hebergement.py`) affiche où en est la migration : serveurs DNS, DNSSEC, hébergeur qui répond, redirections, copie Cloudflare et étape suivante. Retour en arrière possible jusqu'à l'étape 9 : remettre les entrées A/AAAA de GitHub dans le DNS de Cloudflare.
+Le workflow **Hébergement** (`tools/hebergement.py`) tourne toutes les 6 heures et à la demande : serveurs DNS, DNSSEC, hébergeur qui répond (avec et sans cache DNS), redirections de www et du http, adresse technique pages.dev, ancien site GitHub Pages, compteur de visites, et ce qui reste à faire. Il échoue, et GitHub envoie un e-mail, si le site ne répond plus ou si un enregistrement DS revient au registre sans que la zone soit signée.
 
 ## Bot Telegram
 

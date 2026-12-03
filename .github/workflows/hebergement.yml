@@ -1,12 +1,12 @@
 name: Hébergement
 
 # État de l'hébergement, en lecture seule (tools/hebergement.py) : serveurs DNS, DNSSEC, enregistrements, hébergeur
-# qui répond (avec et sans cache DNS), redirections, copie Cloudflare, étape suivante.
+# qui répond (avec et sans cache DNS), redirections, adresse technique pages.dev, ancien site GitHub Pages, compteur de
+# visites, ce qui reste à faire.
 # Actions → Hébergement → Run workflow, puis ouvrir le run : le résumé s'affiche en bas de la page.
 # Surveillance : il tourne aussi tout seul toutes les 6 heures. Si le site ne répond plus, ou si DNSSEC revient au
 # registre sans correspondre aux serveurs DNS du domaine, le run échoue : GitHub envoie alors un e-mail à l'adresse de
 # notification du compte (github.com/settings/notifications), et le résumé du run dit quoi faire.
-# Tant que le DNS est chez Infomaniak, la zone à importer dans Cloudflare est jointe au run (« zone-cloudflare »).
 
 on:
   workflow_dispatch:
@@ -25,9 +25,3 @@ jobs:
         run: command -v dig >/dev/null || (sudo apt-get update -qq && sudo apt-get install -y -qq dnsutils)
       - name: État de l'hébergement
         run: python3 tools/hebergement.py vigie-lausanne.ch
-      - uses: actions/upload-artifact@v7
-        with:
-          name: zone-cloudflare
-          path: zone-cloudflare.txt
-          if-no-files-found: ignore
-          retention-days: 30

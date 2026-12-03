@@ -1,9 +1,9 @@
 name: Déploiement
 
-# Hébergement : Cloudflare Pages (projet « vigie-lausanne », copie technique https://vigie-lausanne.pages.dev/),
-# avec GitHub Pages en parallèle jusqu'à la bascule du domaine vigie-lausanne.ch (README, « Hébergement »).
-# La copie Cloudflare n'est déployée que si les secrets CLOUDFLARE_API_TOKEN et CLOUDFLARE_ACCOUNT_ID existent ;
-# le premier passage crée le projet. Chaque copie est ensuite testée en ligne (tools/smoke_test.py).
+# Hébergement : Cloudflare Pages, projet « vigie-lausanne », domaine https://vigie-lausanne.ch/ (adresse technique
+# https://vigie-lausanne.pages.dev/). Le site est construit, envoyé à Cloudflare (secrets CLOUDFLARE_API_TOKEN et
+# CLOUDFLARE_ACCOUNT_ID), puis testé en ligne sur le domaine (tools/smoke_test.py). GitHub Pages ne sert plus le site
+# depuis le 3 décembre 2026 (README, « Hébergement »).
 
 on:
   push:
@@ -12,11 +12,9 @@ on:
 
 permissions:
   contents: read
-  pages: write
-  id-token: write
 
 concurrency:
-  group: pages
+  group: deploiement
   cancel-in-progress: false
 
 env:
@@ -26,8 +24,6 @@ env:
 jobs:
   build:
     runs-on: ubuntu-latest
-    outputs:
-      cloudflare: ${{ steps.cf.outputs.pret }}
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
@@ -39,7 +35,6 @@ jobs:
           python-version: "3.12"
       - run: npm ci
       - run: node core/test-core.js
-      - uses: actions/configure-pages@v6
       - name: Construction du site
         run: python3 tools/build_app.py
         env:
@@ -53,42 +48,14 @@ jobs:
         env:
           SUPABASE_URL: ${{ vars.SUPABASE_URL }}
           SUPABASE_KEY: ${{ vars.SUPABASE_KEY }}
-      - uses: actions/upload-pages-artifact@v5
-        with:
-          path: dist
       - uses: actions/upload-artifact@v7
         with:
           name: site
           path: dist
           retention-days: 7
-      - name: Cloudflare configuré ?
-        id: cf
-        env:
-          JETON: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          COMPTE: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-        run: |
-          if [ -n "$JETON" ] && [ -n "$COMPTE" ]; then
-            echo "pret=oui" >> "$GITHUB_OUTPUT"
-          else
-            echo "pret=non" >> "$GITHUB_OUTPUT"
-            echo "::notice title=Cloudflare Pages::copie non déployée : il manque le secret CLOUDFLARE_API_TOKEN ou CLOUDFLARE_ACCOUNT_ID (Settings → Secrets and variables → Actions)."
-          fi
-
-  deploy:
-    needs: build
-    runs-on: ubuntu-latest
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
-    outputs:
-      page_url: ${{ steps.deployment.outputs.page_url }}
-    steps:
-      - id: deployment
-        uses: actions/deploy-pages@v5
 
   cloudflare:
     needs: build
-    if: needs.build.outputs.cloudflare == 'oui'
     runs-on: ubuntu-latest
     outputs:
       copie: ${{ steps.deploiement.outputs.copie }}
@@ -97,6 +64,15 @@ jobs:
       CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
       WRANGLER_SEND_METRICS: "false"
     steps:
+      - name: Secrets Cloudflare
+        run: |
+          manque=""
+          [ -n "$CLOUDFLARE_API_TOKEN" ] || manque="CLOUDFLARE_API_TOKEN"
+          [ -n "$CLOUDFLARE_ACCOUNT_ID" ] || manque="${manque:+$manque et }CLOUDFLARE_ACCOUNT_ID"
+          if [ -n "$manque" ]; then
+            echo "::error title=Cloudflare Pages::site non déployé : il manque le secret $manque (Settings → Secrets and variables → Actions, voir README)."
+            exit 1
+          fi
       - uses: actions/download-artifact@v8
         with:
           name: site
@@ -146,10 +122,10 @@ jobs:
           )"
           copie="${copie:-https://$CF_PROJET.pages.dev/}"
           echo "copie=$copie" >> "$GITHUB_OUTPUT"
-          echo "::notice title=Cloudflare Pages::copie à jour : $copie"
+          echo "::notice title=Cloudflare Pages::site à jour : https://vigie-lausanne.ch/ (adresse technique $copie)"
 
   verify:
-    needs: deploy
+    needs: cloudflare
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -162,19 +138,4 @@ jobs:
           # dépendances système par apt ; si le miroir Ubuntu est en panne, le navigateur seul suffit sur ces machines
           python -m playwright install --with-deps chromium || python -m playwright install chromium
       - name: Test du site en ligne (lecture seule)
-        run: python3 tools/smoke_test.py "${{ needs.deploy.outputs.page_url }}"
-
-  verify-cloudflare:
-    needs: cloudflare
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-python@v7
-        with:
-          python-version: "3.12"
-      - name: Navigateur de test
-        run: |
-          pip install playwright==1.63.0
-          python -m playwright install --with-deps chromium || python -m playwright install chromium
-      - name: Test de la copie Cloudflare (lecture seule)
-        run: python3 tools/smoke_test.py "${{ needs.cloudflare.outputs.copie }}"
+        run: python3 tools/smoke_test.py https://vigie-lausanne.ch/
