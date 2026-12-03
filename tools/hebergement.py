@@ -118,6 +118,18 @@ def direct(url, serveur):
 
 
 
+def resume_ds(lignes):
+    """« 2371 13 2 52C35EDF… » (clé, algorithme, type de hash, début du hash) pour chaque ligne DS ou CDS."""
+    vus = []
+    for ligne in lignes:
+        p = ligne.split()
+        if len(p) >= 8:
+            r = f"{p[4]} {p[5]} {p[6]} {''.join(p[7:]).upper()[:8]}…"
+            if r not in vus:
+                vus.append(r)
+    return ", ".join(f"`{r}`" for r in vus)
+
+
 def dnssec_detail(serveurs):
     """DNSSEC vu de près : DS au registre (serveur de .ch) et, chez les serveurs du domaine, clés et CDS publiés.
     Le registre .ch (Switch) relit chaque jour les CDS et active tout seul un DS publié de façon stable plus de trois
@@ -166,9 +178,11 @@ def main():
         ds_reg, ttl, cles, cds, suppression, debut = dnssec_detail(ns)
         signe = f", signé depuis le {debut}" if debut else ""
         dire(f"| DNSSEC en détail | registre .{DOMAINE.rsplit('.', 1)[-1]} : "
-             f"{f'DS ×{len(ds_reg)} (durée en cache {ttl} s{signe})' if ds_reg else 'aucun DS'} · {ns[0]} : "
+             f"{f'DS {resume_ds(ds_reg)} (durée en cache {ttl} s{signe})' if ds_reg else 'aucun DS'} · {ns[0]} : "
              f"{f'zone signée (DNSKEY ×{len(cles)})' if cles else 'zone non signée'}, "
-             f"{'CDS de suppression' if suppression else f'CDS ×{len(cds)} publié' if cds else 'aucun CDS'} |")
+             f"{'CDS de suppression' if suppression else f'CDS {resume_ds(cds)} publié' if cds else 'aucun CDS'} |")
+        if ds_reg and cds and not suppression and resume_ds(ds_reg) != resume_ds(cds):
+            dire(f"| DS et CDS | ≠ le DS du registre ne correspond pas à celui que publie {ns[0]} |")
     dire(f"| A / AAAA | {liste(a)} / {liste(aaaa)} |")
     dire(f"| www | {'CNAME ' + liste(www_cname) if www_cname else liste(www_a)} |")
     dire(f"| MX (e-mail) | {liste(mx)} |")
