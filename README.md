@@ -156,8 +156,10 @@ Sans ces secrets, le déploiement échoue et dit lequel manque.
 la carte du centre de Lausanne avec des signalements de démonstration (1200 × 630, moins de 300 Ko pour WhatsApp). Pour
 la refaire (nouveau style de carte…) : Actions → **Aperçu du lien** → *Run workflow* ; il photographie l'app en clair
 et en sombre (`tools/apercu.py`, artefact « apercu ») et, avec « publier », enregistre la version choisie puis
-redéploie. Telegram garde les aperçus en cache : envoyer le lien à [@WebpageBot](https://t.me/WebpageBot) pour le
-rafraîchir.
+redéploie. Les messageries gardent l'ancien aperçu en mémoire : pour Telegram, envoyer le lien à
+[@WebpageBot](https://t.me/WebpageBot) ; WhatsApp le garde plusieurs jours, sans moyen de le vider, donc partager le
+lien avec un ajout (`https://vigie-lausanne.ch/?carte`), qu'il traite comme un nouveau lien. Le workflow Hébergement
+montre ce que WhatsApp, Telegram et Facebook reçoivent (page, og:image, image).
 
 Le workflow **Hébergement** (`tools/hebergement.py`) tourne toutes les 6 heures et à la demande : serveurs DNS, DNSSEC, hébergeur qui répond (avec et sans cache DNS), redirections de www et du http, adresse technique pages.dev, compteur de visites, et ce qui reste à faire. Il échoue, et GitHub envoie un e-mail, si le site ne répond plus ou si un enregistrement DS revient au registre sans que la zone soit signée.
 

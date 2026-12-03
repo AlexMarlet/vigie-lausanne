@@ -2,8 +2,9 @@ name: Aperçu du lien
 
 # Image d'aperçu de https://vigie-lausanne.ch quand on partage le lien (Telegram, WhatsApp…) : la carte de l'app avec
 # des signalements de démonstration (tools/apercu.py), en clair et en sombre : à regarder dans l'artefact « apercu » ou
-# sur la branche apercu-essai. « publier » enregistre la version choisie dans web/apercu.jpg et redéploie le site. Telegram garde les aperçus en
-# cache : pour le rafraîchir, envoyer le lien à @WebpageBot.
+# sur la branche apercu-essai. « publier » enregistre la version choisie dans web/apercu.jpg et redéploie le site.
+# Anciens aperçus gardés en mémoire : Telegram, envoyer le lien à @WebpageBot ; WhatsApp (plusieurs jours), partager
+# https://vigie-lausanne.ch/?carte, qu'il traite comme un nouveau lien.
 
 on:
   workflow_dispatch:
@@ -86,4 +87,4 @@ jobs:
           git pull --rebase origin main
           git push origin HEAD:main
           gh workflow run pages.yml --ref main
-          echo "::notice title=Aperçu::image enregistrée, redéploiement lancé ; Telegram : envoyer le lien à @WebpageBot"
+          echo "::notice title=Aperçu::image enregistrée, redéploiement lancé ; Telegram : envoyer le lien à @WebpageBot ; WhatsApp : partager https://vigie-lausanne.ch/?carte"
