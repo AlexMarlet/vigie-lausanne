@@ -100,7 +100,9 @@
     "devant apres avant entre metro metros bus quai quais sortie entree partis parti partie descendus descendu montes monte " +
     "attention plusieurs beaucoup maintenant toujours encore civil civils uniforme uniformes bleus agents agent gilets " +
     "minutes minute heure heures personne personnes ticket tickets billet billets check verification retard retards panne " +
-    "pannes deviation devie bloque bloquee accident travaux manif bonde plein vers dans pour avec sans sont etait cette").split(" "));
+    "pannes deviation devie bloque bloquee accident travaux manif bonde plein vers dans pour avec sans sont etait cette " +
+    // à une lettre de « borde » (la Borde, Grande-Borde)
+    "bordel borne bornes bords border horde hordes corde cordes").split(" "));
 
   function lev(a, b, max) {
     if (Math.abs(a.length - b.length) > max) return max + 1;

@@ -16,7 +16,9 @@
 //
 // Mémoire des suites (« ils montent dans le 8 » après « 3 à Georgette ») : table vigie_private.suites, une ligne par
 // auteur (empreinte salée, pas d'identifiant Telegram) avec l'arrêt, la ligne et le sens de son dernier message, effacée
-// après 30 minutes (à chaque écriture, et toutes les 5 minutes par la tâche pg_cron « vigie-purge-suites »). Table et
+// après 30 minutes (à chaque écriture, et toutes les 5 minutes par la tâche pg_cron « vigie-purge-suites ») ; plus une
+// ligne pour le groupe : les arrêts où un contrôle a été signalé ces 15 dernières minutes, sans auteur (« sont montés
+// dans le 18 » juste après le signalement d'une autre personne, voir bot.mjs). Table et
 // tâche créées ici si elles manquent (mêmes définitions dans supabase/schema.sql et purge.sql). Si la base ne répond
 // pas, le bot place quand même chaque message seul.
 import postgres from "npm:postgres@3.4.9";

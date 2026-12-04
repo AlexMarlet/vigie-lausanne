@@ -189,6 +189,15 @@ Avec l'accord de ses admins, le bot lit le groupe Telegram de signalement et met
   de l'auteur avec l'arrêt, la ligne et le sens de son dernier message, jamais le texte ni l'identifiant Telegram
   (effacement par le bot et par la tâche `vigie-purge-suites`, toutes les 5 minutes). Sans base joignable, chaque
   message est placé seul ;
+- **suite du signalement d'une autre personne** : « 4 agents le long de la Borde », puis, d'une autre personne,
+  « sont montés dans le 18 direction centre » (sans réponse) : un nouveau signalement à Grande-Borde, ligne 18 vers le
+  centre, à l'heure de ce message et avec sa propre voix (celui d'avant ne change pas). Seulement si le message n'a ni
+  arrêt ni sujet (« une équipe dans le M2 », « 2 contrôleurs dans le 8 » : d'autres contrôleurs, position inconnue,
+  rien n'est placé), qu'il dit qu'ils montent ou sont dans une ligne (« montés », « ont pris », « ils sont dans »), pas
+  à la première personne, que la ligne passe à un arrêt signalé dans les 10 minutes (le plus récent ; pas après un
+  « partis ») et que son auteur n'a pas signalé lui-même autre chose juste avant. Pour cela, la même table garde pour le
+  groupe les arrêts où un contrôle a été signalé ces 15 dernières minutes (arrêt, ligne, sens, heure : ce que montre la
+  carte, sans auteur ni texte) ;
 - plusieurs arrêts reliés par « et » (« 2 équipes à Vieux-Moulin et Grande-Borde direction Le Mont ») : un
   signalement à chacun, avec la même ligne et le même sens visé ;
 - un nom d'arrêt ne compte jamais comme mot-clé : « contrôle à Devin » reste un contrôle (pas une « déviation »). Deux
@@ -341,7 +350,7 @@ Vigie.
 | Commande | Vérifie |
 |---|---|
 | `node core/test-core.js` | parseur de messages (78 cas, sur les 463 arrêts), confiance, sens, position estimée, vitesse apprise |
-| `node core/test-bot.mjs` | bot Telegram : signalements tirés des messages, réponses « partis », suites (« ils montent dans le 8 »), questions et hors-sujet, sens approché, deux arrêts dans un message, empreintes, autres groupes, groupe de test, messages privés, relais des signalements de l'app (jamais relus, texte, quoi publier) |
+| `node core/test-bot.mjs` | bot Telegram : signalements tirés des messages, réponses « partis », suites (« ils montent dans le 8 », et après le signalement d'une autre personne : « sont montés dans le 18 »), questions et hors-sujet, sens approché, deux arrêts dans un message, empreintes, autres groupes, groupe de test, messages privés, relais des signalements de l'app (jamais relus, texte, quoi publier) |
 | `npx deno@2.9.6 run --allow-env --allow-net --allow-read --node-modules-dir=none tools/test_suites.ts` | mémoire des suites du bot sur un vrai PostgreSQL : table, lecture, mise à jour, rien au-delà de 30 min (`SUPABASE_DB_URL`, après `node tools/bot_bundle.mjs`) |
 | `npx deno@2.9.6 run --allow-env --allow-net --allow-read --node-modules-dir=none tools/test_relais.ts` | relais des signalements de l'app sur un vrai PostgreSQL : déclencheur (seulement pour l'app), publication, regroupement, « plus là » (rien dans le groupe), jamais deux fois, erreurs de Telegram (après `test_schema.py`) |
 | `npx deno@2.9.6 run --node-modules-dir=none tools/test_visites.ts` | visites du site lues chez Cloudflare (faux Cloudflare, sans réseau) : minuit à Lausanne, requête, mise en forme, jeton refusé, filtre des robots refusé, erreurs, délai, résultat gardé 5 minutes |

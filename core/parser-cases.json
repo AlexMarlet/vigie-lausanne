@@ -662,5 +662,34 @@
     "roche"
    ]
   }
+ },
+ {
+  "msg": "3 agents à pied le long de la borde",
+  "exp": {
+   "kind": "controle",
+   "stopId": "grande-borde",
+   "line": null
+  }
+ },
+ {
+  "msg": "contrôle rue de la Borde direction centre",
+  "exp": {
+   "kind": "controle",
+   "stopId": "grande-borde"
+  }
+ },
+ {
+  "msg": "c'est le bordel dans le m2",
+  "exp": {
+   "stopId": null,
+   "line": "M2"
+  }
+ },
+ {
+  "msg": "contrôleurs vers la borne à billets du Flon",
+  "exp": {
+   "kind": "controle",
+   "stopId": "flon"
+  }
  }
 ]

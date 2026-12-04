@@ -61,6 +61,7 @@
 {"id": "belmont-centre", "alias": ["belmont", "belmont centre"]},
 {"id": "prilly-centre", "alias": ["prilly centre", "centre prilly"]},
 {"id": "st-sulpice-centre", "alias": ["st sulpice", "st sulpice centre"]},
-{"id": "bussigny-gare", "alias": ["bussigny", "bussigny gare", "gare bussigny"]}
+{"id": "bussigny-gare", "alias": ["bussigny", "bussigny gare", "gare bussigny"]},
+{"id": "grande-borde", "alias": ["borde", "la borde", "rue de la borde"]}
 ]
 }

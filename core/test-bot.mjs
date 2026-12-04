@@ -210,11 +210,18 @@ assert(g2.merge && g2.rows.length === 1 && c2.ext_id === base1.ext_id && c2.at =
 assert(c2.stop_id === "georgette" && c2.line === "8" && c2.direction === "lemont", "… qui passe à la ligne 8, direction Le Mont");
 later(1);
 assert((await say("Ils montent dans le 8")).rows.length === 0, "même précision une 2e fois : rien de neuf");
-const keys = [...mem.keys()];
+// mémoire : une entrée par auteur, et une pour le groupe (arrêts signalés, sans auteur : { recents })
+const auteurs = () => [...mem.keys()].filter((k) => !("recents" in JSON.parse(mem.get(k))));
+const groupe = () => [...mem.keys()].filter((k) => "recents" in JSON.parse(mem.get(k)));
+const keys = auteurs();
 const ctx = JSON.parse(mem.get(keys[0]));
 assert(keys.length === 1 && /^[0-9a-f]{32}$/.test(keys[0]), "mémoire : une empreinte par auteur, pas son identifiant");
 assert(Object.keys(ctx).every((k) => ["stop", "kind", "sub", "of", "lines", "cible", "line", "dir", "seq", "at", "ext", "voter"].includes(k)) &&
   !JSON.stringify(ctx).includes("montent") && !Object.values(ctx).some((x) => x === 77 || x === "77"), "mémoire : ni le texte ni l'auteur");
+const gm = groupe().map((k) => JSON.parse(mem.get(k)));
+assert(groupe().length === 1 && /^[0-9a-f]{32}$/.test(groupe()[0]) && gm[0].recents.length === 1 &&
+  gm[0].recents.every((e) => Object.keys(e).sort().join() === "at,dir,kind,line,stop") && gm[0].recents[0].stop === "georgette" &&
+  gm[0].recents[0].line === "8", "mémoire du groupe : l'arrêt, la ligne, le sens et l'heure, mis à jour par la suite ; ni auteur ni texte");
 
 next();
 await say("3 à Chauderon");
@@ -225,7 +232,7 @@ assert(s2.merge && s2.rows[0].stop_id === "chauderon" && s2.rows[0].line === "7"
 
 later(1);
 const o3 = await say("3 m2 dir croisettes");
-assert(o3.rows.length === 0 && mem.size === 1, "juste après « 3 à Chauderon », « m2 dir croisettes » (le M2 n'y passe pas) : " +
+assert(o3.rows.length === 0 && auteurs().length === 1, "juste après « 3 à Chauderon », « m2 dir croisettes » (le M2 n'y passe pas) : " +
   "pas une précision de Chauderon, rien d'enregistré, gardé pour la suite");
 later(2);
 s2 = await say("A la riponne");
@@ -248,11 +255,80 @@ assert(byQ.merge && byQ.rows[0].ext_id === recRow.ext_id && byQ.rows[0].voter ==
   byQ.rows[0].direction === "clochatte", "réponse d'une autre personne avec ligne et sens : complète le signalement auquel elle répond");
 
 next();
-await say("3 à Georgette");
+const geo = (await say("3 à Georgette")).rows[0];
 later(1);
-assert((await say("Ils montent dans le 8", { from: Q })).rows.length === 0, "message d'une autre personne (sans réponse) : ne complète rien");
+const autre = await say("Ils montent dans le 8", { from: Q });
+assert(autre.rows.length === 1 && !autre.merge && autre.rows[0].stop_id === "georgette" && autre.rows[0].line === "8" &&
+  autre.rows[0].ext_id !== geo.ext_id && autre.rows[0].voter !== geo.voter && autre.rows[0].at === new Date(tS * 1000).toISOString(),
+  "« Ils montent dans le 8 » d'une autre personne (sans réponse) : son propre signalement à Georgette, ligne 8 (celui d'avant ne change pas)");
 later(16);
 assert((await say("Ils montent dans le 8")).rows.length === 0, "plus de 15 minutes après : ne complète plus");
+
+// ---- suite du signalement d'une autre personne : « sont montés dans le 18 », sans arrêt ni sujet, juste après
+const R = { id: 81, is_bot: false, first_name: "R" }, S = { id: 82, is_bot: false, first_name: "S" }, T = { id: 83, is_bot: false, first_name: "T" };
+next();
+const borde = (await say("4 agents à pied le long de la Borde", { from: R })).rows[0];
+assert(borde.stop_id === "grande-borde" && borde.line === null, "« le long de la Borde » : Grande-Borde");
+later(3);
+const monte = await say("Sont monter dans le 18 direction centre", { from: S });
+const m18 = monte.rows[0];
+assert(monte.rows.length === 1 && !monte.merge && m18.stop_id === "grande-borde" && m18.line === "18" && m18.direction === "timonet" &&
+  m18.ext_id !== borde.ext_id && m18.voter && m18.voter !== borde.voter && m18.at === new Date(tS * 1000).toISOString() &&
+  monte.log.some((l) => l.includes("suite : rattache")),
+  "« Sont monter dans le 18 direction centre » d'une autre personne : Grande-Borde, ligne 18 vers le centre, à son heure et avec sa voix");
+later(4);
+const desc = await say("descendus à bel air", { from: S });
+assert(desc.rows[0].stop_id === "belair" && desc.rows[0].line === "18" && desc.rows[0].direction === "timonet",
+  "… et son message suivant garde la ligne et le sens (« descendus à Bel-Air » : 18 vers Timonet)");
+for (const [txt, why] of [["2 contrôleurs dans le 18 direction centre", "avec un sujet : d'autres contrôleurs, position inconnue"],
+                          ["une équipe dans le 18", "« une équipe » : d'autres contrôleurs"],
+                          ["j'ai pris le 18 direction centre", "à la première personne"],
+                          ["dans le 18 direction centre", "sans verbe : on ne sait pas si ce sont les mêmes"],
+                          ["sont montés dans le m2", "le M2 ne passe pas à Grande-Borde"]]) {
+  assert((await say(txt, { from: T })).rows.length === 0, `« ${txt} » juste après : rien (${why})`);
+}
+later(11);
+assert((await say("ils sont montés dans le 16", { from: T })).rows.length === 0, "plus de 10 minutes après le signalement : rien");
+next();
+await say("contrôle à Flon", { from: S });
+later(1);
+await say("4 agents à pied le long de la Borde", { from: R });
+later(1);
+assert((await say("ils sont montés dans le 18", { from: S })).rows.length === 0,
+  "son propre signalement juste avant (Flon, où le 18 ne passe pas) : rien, pas celui d'une autre personne");
+next();
+const rb = msg("contrôleurs à la borde", { from: R, date: tS });
+const rbOut = await bot.handle(up(rb), { memoire });
+if (rbOut.commit) await rbOut.commit();
+later(1);
+await say("partis", { from: T, reply_to_message: rb });
+later(1);
+assert((await say("ils sont montés dans le 18", { from: S })).rows.length === 0,
+  "« partis » (réponse d'une autre personne) juste avant : plus rien à rattacher à Grande-Borde");
+next();
+await say("contrôle au Tunnel", { from: R });
+later(2);
+await say("controleurs à Bel-Air", { from: T });
+later(1);
+const recent = (await say("ils sont montés dans le 18", { from: S })).rows[0];
+assert(recent && recent.stop_id === "belair" && recent.line === "18", "deux arrêts de la ligne signalés : le plus récent (Bel-Air)");
+next();
+await say(TPL("Grande-Borde", "Clochatte", "18"), { from: anonBot });
+later(2);
+const viaAnon = (await say("Ils ont pris le 18", { from: S })).rows[0];
+assert(viaAnon && viaAnon.stop_id === "grande-borde" && viaAnon.line === "18",
+  "après un message du bot de signalement anonyme : rattaché aussi (Grande-Borde, ligne 18)");
+const gm2 = groupe().map((k) => JSON.parse(mem.get(k)))[0];
+assert(gm2.recents.length <= 12 && gm2.recents.every((e) => Date.parse(gm2.recents[0].at) - Date.parse(e.at) <= 15 * 60000) &&
+  new Set(gm2.recents.map((e) => e.stop)).size === gm2.recents.length, "mémoire du groupe : 15 minutes, 12 arrêts au plus, un arrêt une fois");
+const tg = createBot({ C, stops, lignes, chatId: String(GROUP), testIds: String(-100777), salt: "s" });
+const tmem = new Map(), tmemoire = { lire: async (k) => (tmem.has(k) ? JSON.parse(tmem.get(k)) : null), noter: async (k, c) => { tmem.set(k, JSON.stringify(c)); } };
+const inT = (text, from, date) => up(msg(text, { from, date, chat: { id: -100777, type: "supergroup", title: "devgroup3" } }));
+const tb1 = await tg.handle(inT("controleurs à la borde", R, tS), { memoire: tmemoire });
+if (tb1.commit) await tb1.commit();
+const tb2 = await tg.handle(inT("sont montés dans le 18 direction centre", S, tS + 120), { memoire: tmemoire });
+assert(tb2.rows.length === 0 && tb2.reply && /Grande-Borde, ligne 18, direction .*à la suite du signalement de \d\d:\d\d à cet arrêt/.test(tb2.reply.text),
+  "groupe de test : le bot dit à quel signalement il rattache le message, rien d'enregistré");
 
 next();
 await say("3 à Georgette");

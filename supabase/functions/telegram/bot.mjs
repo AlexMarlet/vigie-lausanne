@@ -10,6 +10,10 @@
 //     « descendus à Délices » après « M2 Grancy direction Ouchy » garde la ligne et le sens ; « partis » le termine.
 //     La mémoire de ces suites (handle(update, { memoire })) ne garde, 30 minutes au plus, qu'une empreinte salée de
 //     l'auteur avec l'arrêt, la ligne et le sens de son dernier message, jamais le texte ;
+//   - « sont montés dans le 18 direction centre » d'une autre personne, sans arrêt ni sujet, juste après « contrôleurs
+//     à la Borde » (10 min au plus, une ligne qui y passe) : un nouveau signalement à cet arrêt, avec la ligne et le sens
+//     (rattacher). La mémoire garde pour cela, par groupe, les arrêts où un contrôle a été signalé ces 15 dernières
+//     minutes (arrêt, ligne, sens, heure ; sans auteur) ;
 //   - message privé → le bot explique ce qu'il fait, ou montre ce qu'il comprend d'un message (rien n'est enregistré) ;
 //   - groupe de test (TG_TEST_CHAT_ID, par ex. celui où les admins essaient le bot) → le bot répond dans le groupe ce
 //     qu'il comprend de chaque signalement, sans rien enregistrer ;
@@ -91,6 +95,14 @@ function linesIn(norm) {
 // texte normalisé pour les lignes et le sens : sans les heures (« 10h30 », « 10:30 »), émojis de ligne en « ligne »
 const normFor = (text, C) => C.normalize(String(text || "").replace(/\b\d{1,2}\s?[:h]\s?\d{2}\b/gi, " ").replace(LINE_EMOJI, " ligne "));
 const FRESH = 15 * 60000;   // une suite : 15 minutes au plus après le message d'avant
+// Suite du signalement d'une autre personne (« sont montés dans le 18 » juste après « contrôleurs à la Borde ») : 10
+// minutes au plus. Mémoire du groupe : les arrêts où un contrôle a été signalé, 15 minutes, 12 au plus.
+const RATTACHE = 10 * 60000, GROUPE_GARDE = 15 * 60000, GROUPE_MAX = 12;
+// « sont montés dans le 18 », « ils ont pris le 9 », « ils sont dans le 8 » : les contrôleurs dont on vient de parler.
+// Pas avec un sujet (« une équipe dans le M2 », « 2 contrôleurs dans le 8 » : d'autres, on ne sait pas où) ni à la
+// première personne (« j'ai pris le 18 »).
+const RE_MONTENT = /\b(?:monte\w*|remonte\w*|pris|prennent|rentre\w*|embarque\w*|(?:ils|elles|iels) (?:sont|vont))\b/;
+const RE_SUJET = /\b(?:contr\w*eu(?:r|se)s?|contros?|equipes?|team|agents?|bleus?|schtroumpfs?|civils?|uniformes?|gilets?|securitas|police\w*|flics?|keufs?|mecs?|gars|types?|hommes?|femmes?|meufs?|je|j|moi|nous|on)\b/;
 const isGroup = (c) => c && (c.type === "group" || c.type === "supergroup");
 // message de test qui ressemble à un signalement sans arrêt reconnu : le bot le dit (sinon il reste muet)
 const RE_ATTEMPT = /\b(contr\w*|agents?|panne\w*|retard\w*|devi\w*|accident\w*|partis?|bloque\w*|perturb\w*|bonde\w*)\b/;
@@ -326,9 +338,13 @@ export function createBot({ C, stops, lignes, chatId, testIds, salt, site, botId
         }
         return { p, why: "deja", ctx };
       }
-      // rien à compléter pour l'instant : gardé pour le message suivant (« 3 m2 dir croisettes » puis « à la Riponne »)
+      // rien à compléter pour l'instant : gardé pour le message suivant (« 3 m2 dir croisettes » puis « à la Riponne ») ;
+      // « sont montés dans le 18 », sans signalement à soi juste avant : peut-être la suite de celui d'une autre
+      // personne (anaphore : handle() lit alors la mémoire du groupe, voir rattacher)
       const keep = fresh && !fresh.stop ? fresh : { lines: [], cible: null };
-      return { p, why: "arret", pending: true,
+      const n = C.normalize(text);
+      return { p, why: "arret", pending: true, dit: a,
+        anaphore: !(fresh && fresh.stop) && a.lines.length > 0 && RE_MONTENT.test(n) && !RE_SUJET.test(n),
         ctx: { stop: null, lines: a.lines.length ? a.lines : keep.lines, cible: a.cible || keep.cible, at: date.toISOString() } };
     }
 
@@ -342,6 +358,40 @@ export function createBot({ C, stops, lignes, chatId, testIds, salt, site, botId
       }
     }
     return { p, why: "arret" };
+  }
+
+  // 3 bis. « sont montés dans le 18 direction centre » (r.anaphore), juste après le signalement d'une autre personne à
+  //    un arrêt où passe cette ligne (10 minutes au plus ; le plus récent) : ce sont les mêmes contrôleurs. Un nouveau
+  //    signalement à cet arrêt, avec la ligne et le sens, à l'heure de ce message et avec sa propre voix ; celui d'avant
+  //    ne change pas. g : mémoire du groupe ({ recents : [{ stop, kind, line, dir, at }], le plus récent d'abord }).
+  function rattacher(msg, r, g) {
+    const date = new Date((msg.date || 0) * 1000), a = r.dit;
+    for (const s of g && Array.isArray(g.recents) ? g.recents : []) {
+      const age = date - Date.parse(s.at);
+      if (!s || s.kind !== "controle" || !s.stop || !(age <= RATTACHE && age >= -60000)) continue;
+      if (!a.lines.some((l) => serves(s.stop, l))) continue;
+      const way = resolveAt(s.stop, a.lines, a.cible, date);
+      if (!way.line || !a.lines.includes(way.line)) continue;
+      return { p: { kind: "controle", sub: null, of: null, stopId: s.stop, usable: true }, way, suite: "rattache", base: s, more: [],
+        ctx: { stop: s.stop, kind: "controle", sub: null, of: null, lines: a.lines, cible: a.cible, line: way.line,
+          dir: way.dir || null, seq: way.dir ? way.seq : null, at: date.toISOString() } };
+    }
+    return null;
+  }
+  // mémoire du groupe après ces signalements : un arrêt une fois (le signalement le plus récent), 15 minutes, 12 au plus ;
+  // un « partis » retire l'arrêt (plus rien à y rattacher) ; ni auteur ni texte, seulement ce que montre la carte
+  function groupeApres(g, rows, date) {
+    const list = (g && Array.isArray(g.recents) ? g.recents : []).filter((x) => x && x.stop && x.at);
+    for (const x of rows) {
+      const e = { stop: x.stop_id, kind: x.kind, line: x.line || null, dir: x.direction || null, at: x.at };
+      const i = list.findIndex((y) => y.stop === e.stop);
+      if (i >= 0 && Date.parse(list[i].at) > Date.parse(e.at)) continue;
+      if (i >= 0) list.splice(i, 1);
+      if (e.kind === "controle") list.push(e);
+    }
+    const t = date.getTime();
+    return { recents: list.filter((y) => t - Date.parse(y.at) <= GROUPE_GARDE)
+      .sort((a, b) => Date.parse(b.at) - Date.parse(a.at)).slice(0, GROUPE_MAX) };
   }
 
   // part : autre arrêt du même message (empreinte propre à cet arrêt)
@@ -429,7 +479,9 @@ export function createBot({ C, stops, lignes, chatId, testIds, salt, site, botId
     fin: " (à la suite du signalement d'avant)",
   };
   function understood(r) {
-    return "Compris : " + describe(r.p, r.way, r.suite === "complete" ? null : r.more) + (r.suite ? SUITE[r.suite] : r.reply ? " (en réponse à un message qui citait cet arrêt)" : "") + ".";
+    const suite = r.suite === "rattache" && r.base ? " (à la suite du signalement de " + HM.format(new Date(r.base.at)) + " à cet arrêt)"
+      : r.suite ? SUITE[r.suite] : r.reply ? " (en réponse à un message qui citait cet arrêt)" : "";
+    return "Compris : " + describe(r.p, r.way, r.suite === "complete" ? null : r.more) + suite + ".";
   }
   function pendingText(r) {
     const c = r.ctx || {};
@@ -440,7 +492,8 @@ export function createBot({ C, stops, lignes, chatId, testIds, salt, site, botId
 
   const INTRO = "Bonjour ! Je suis le bot de Vigie Lausanne, la carte des contrôles et perturbations sur le réseau tl : " + SITE + "\n\n" +
     "Dans le groupe de signalement, je lis les messages et je place sur la carte ceux qui citent un arrêt (contrôle, " +
-    "perturbation, « partis »). Un message qui suit le tien (« ils montent dans le 8 ») complète ton signalement. Je ne " +
+    "perturbation, « partis »). Un message qui suit le tien (« ils montent dans le 8 ») complète ton signalement ; juste " +
+    "après celui de quelqu'un d'autre, à un arrêt de cette ligne, il en ajoute un au même arrêt. Je ne " +
     "garde que le type, l'arrêt, la ligne, le sens et l'heure : jamais le texte ni l'auteur (une empreinte chiffrée sert " +
     "seulement à ne pas compter deux fois la même personne, et à relier tes messages qui se suivent pendant 30 minutes). " +
     (RELAIS === "groupe" ? "Dans le groupe, je publie aussi les signalements faits dans l'app " + NOM + ", jamais ceux qui viennent du groupe.\n\n"
@@ -522,12 +575,25 @@ export function createBot({ C, stops, lignes, chatId, testIds, salt, site, botId
     const fromBot = !!(msg.from && msg.from.is_bot);
     // contexte de la même personne : pas pour un message modifié ni pour un bot
     const key = !edited && !fromBot ? await author(msg) : null;
+    // mémoire du groupe (arrêts signalés ces 15 dernières minutes, tous auteurs confondus, bot de signalement anonyme
+    // compris) : lue seulement pour « sont montés dans le 18 » (jamais pour un message modifié), mise à jour à chaque
+    // contrôle et à chaque « partis »
+    const gkey = memoire && isGroup(msg.chat) ? (await sha256(`${salt}:groupe:${msg.chat.id}`)).slice(0, 32) : null;
+    const date = new Date((msg.date || 0) * 1000);
     const interpretWithMemory = async () => {
       const prev = await recall(memoire, key, out.log, ms);
-      const r = interpret(msg, prev);
-      const save = (row) => {
+      let r = interpret(msg, prev);
+      if (r.anaphore && gkey && !edited) r = rattacher(msg, r, await recall(memoire, gkey, out.log, ms)) || r;
+      // row : signalement de ce message (le contexte de l'auteur le retient) ; rows : tous ceux à enregistrer
+      const save = (row, rows = row ? [row] : []) => {
         const ctx = r.ctx && (row && !r.ctx.ext && r.ctx.stop ? Object.assign({}, r.ctx, { ext: row.ext_id, voter: row.voter }) : r.ctx);
-        out.commit = ctx && memoire && key ? () => remember(memoire, key, ctx, out.log, ms) : null;
+        const vus = rows.filter((x) => x && x.stop_id && (x.kind === "controle" || (x.kind === "fin" && x.of_kind === "controle")));
+        const notes = [];
+        if (ctx && memoire && key) notes.push(() => remember(memoire, key, ctx, out.log, ms));
+        if (vus.length && gkey) {
+          notes.push(async () => remember(memoire, gkey, groupeApres(await recall(memoire, gkey, out.log, ms), vus, date), out.log, ms));
+        }
+        out.commit = notes.length ? async () => { for (const n of notes) await n(); } : null;
       };
       return { r, save };
     };
@@ -552,7 +618,7 @@ export function createBot({ C, stops, lignes, chatId, testIds, salt, site, botId
       let text = null;
       if (!edited && !(fromBot && msg.reply_to_message)) {
         const { r, save } = await interpretWithMemory();
-        save(r.p.usable && !r.suite ? await toRow(msg, r.p, r.way) : null);
+        save(r.p.usable && (!r.suite || r.suite === "rattache") ? await toRow(msg, r.p, r.way) : null);
         text = testAnswer(msg, fromBot, r);
       }
       if (text) out.reply = { method: "sendMessage", chat_id: msg.chat.id, text, link_preview_options: { is_disabled: true },
@@ -588,7 +654,7 @@ export function createBot({ C, stops, lignes, chatId, testIds, salt, site, botId
       for (const m of r.more || []) out.rows.push(await toRow(msg, Object.assign({}, r.p, { stopId: m.id }), m.way, m.id));
     }
     out.rows.unshift(row);
-    save(row);
+    save(row, out.rows);
     out.log.push(`${row.kind}${row.of_kind ? "/" + row.of_kind : ""} · ${row.stop_id} · ligne ${row.line || "-"}` +
       (row.direction ? " → " + row.direction : "") + (out.rows.length > 1 ? " + " + (out.rows.length - 1) + " autre(s) arrêt(s)" : "") +
       (r.suite ? " (suite : " + r.suite + ")" : r.reply ? " (réponse)" : "") + (edited ? " (modifié)" : ""));
