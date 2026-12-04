@@ -59,21 +59,30 @@ elif not problems:
                     "puis supabase/purge.sql (l'app fonctionne en attendant, sans enregistrer le sens)")
 
 # limite par réseau (adresse IP) : la base doit voir la vraie adresse, qu'un en-tête inventé par le client ne change pas
-# (l'adresse elle-même n'est jamais écrite dans le journal)
-INVENTEES = ("203.0.113.7", "203.0.113.8")
+# (l'adresse elle-même n'est jamais écrite dans le journal ni ici)
+INVENTEE = "203.0.113.7"
 s4, vue = call("POST", "/rest/v1/rpc/mon_reseau", {})
-s5, vue_trafiquee = call("POST", "/rest/v1/rpc/mon_reseau", {}, {"X-Forwarded-For": INVENTEES[0], "CF-Connecting-IP": INVENTEES[1]})
-if s4 == 200 and s5 == 200:
-    v, w = json.loads(vue or "null"), json.loads(vue_trafiquee or "null")
-    if not v:
-        problems.append("limite par réseau inactive : la base ne voit pas l'adresse IP des visiteurs (limites par appareil seules)")
-    elif w in INVENTEES or not w:
-        problems.append("limite par réseau contournable : un en-tête inventé par le client change l'adresse vue par la base")
+if s4 == 404:
+    if not problems:
+        problems.append("limites anti-spam (2 par minute, 15 par jour, par réseau) pas encore en place : dans Supabase, "
+                        "relance supabase/schema.sql (l'app fonctionne en attendant, avec l'ancienne limite)")
+elif s4 != 200:
+    problems.append(f"limite par réseau : vérification impossible (HTTP {s4}) {vue[:160]}")
+elif not json.loads(vue or "null"):
+    problems.append("limite par réseau inactive : la base ne voit pas l'adresse IP des visiteurs (limites par appareil seules)")
+else:
+    essais, contournable = [], []
+    for entete in ("X-Forwarded-For", "CF-Connecting-IP"):
+        st, corps = call("POST", "/rest/v1/rpc/mon_reseau", {}, {entete: INVENTEE})
+        vu = json.loads(corps or "null") if st == 200 else None
+        essais.append(f"{entete} inventé : HTTP {st}" + (", sans effet" if st == 200 and vu != INVENTEE else ""))
+        if vu == INVENTEE:
+            contournable.append(entete)
+    if contournable:
+        problems.append("limite par réseau contournable : l'en-tête " + " et ".join(contournable) + " inventé par le client "
+                        "change l'adresse vue par la base")
     else:
-        print("✓ limite par réseau : la base voit la vraie adresse, un en-tête inventé ne la change pas")
-elif not problems:
-    problems.append("limites anti-spam (2 par minute, 15 par jour, par réseau) pas encore en place : dans Supabase, relance "
-                    f"supabase/schema.sql (l'app fonctionne en attendant, avec l'ancienne limite). HTTP {s4}")
+        print("✓ limites anti-spam en place ; la base voit la vraie adresse (" + " ; ".join(essais) + ")")
 
 for p in problems:
     print(f"::warning title=Supabase::{p}")
