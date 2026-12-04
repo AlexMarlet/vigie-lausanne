@@ -373,6 +373,27 @@ def webhook(token: str) -> None:
     else:
         note("warning", "Mémoire des suites", "indisponible : chaque message est placé seul (« ils montent dans le 8 » "
              f"ne complète pas le message d'avant). Réponse : HTTP {status} {answer[:160] or body[:160]}")
+    # suite du signalement d'une autre personne (mémoire du groupe) : deux messages simulés dans le premier groupe de
+    # test, où le bot n'enregistre rien ; sa réponse revient ici (appel direct de la fonction : rien n'est envoyé)
+    essai = next((t for t in re.split(r"[\s,;]+", os.environ.get("VIGIE_TG_TEST_CHAT_ID", "")) if t), "")
+    if re.fullmatch(r"-?\d+", essai):
+        now = int(time.time())
+
+        def dans_le_groupe(qui: int, n: int, text: str, date: int) -> dict:
+            return {"update_id": 10 + n, "message": {"message_id": 900000 + n, "date": date,
+                    "chat": {"id": int(essai), "type": "supergroup", "title": "test"},
+                    "from": {"id": qui, "is_bot": False, "first_name": "test"}, "text": text}}
+        call_function(url, dans_le_groupe(990001, 1, "Contrôleurs à la Borde", now - 60), secret)
+        status, body = call_function(url, dans_le_groupe(990002, 2, "Sont montés dans le 18 direction centre", now), secret)
+        try:
+            answer = json.loads(body).get("text", "")
+        except ValueError:
+            answer = ""
+        if status == 200 and "Grande-Borde, ligne 18" in answer and "à la suite du signalement de" in answer:
+            note("notice", "Fonction", "suite d'une autre personne comprise : " + answer.split("\n")[0])
+        else:
+            note("warning", "Mémoire du groupe", "« sont montés dans le 18 » après le signalement d'une autre personne "
+                 f"n'est pas rattaché. Réponse : HTTP {status} {answer[:160] or body[:160]}")
     # 2) Telegram envoie désormais chaque message du groupe à la fonction
     tg(token, "setWebhook", url=url, secret_token=secret, allowed_updates=UPDATES, max_connections=1, drop_pending_updates=False)
     info = tg(token, "getWebhookInfo")
