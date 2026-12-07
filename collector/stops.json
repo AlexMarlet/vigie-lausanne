@@ -159,7 +159,7 @@
 {"id": "closalet", "name": "Crissier, Closalet", "short": "Closalet", "alias": ["Closalet Crissier"], "lines": ["36"], "lat": 46.553494, "lon": 6.569532},
 {"id": "closelet", "name": "Closelet", "alias": ["Lausanne, Closelet"], "lines": ["2"], "lat": 46.515464, "lon": 6.63307},
 {"id": "cocagne", "name": "Bussigny, Cocagne", "short": "Cocagne", "alias": ["Cocagne Bussigny"], "lines": ["17", "35", "N4"], "lat": 46.554729, "lon": 6.561825},
-{"id": "cojonnex-ehl", "name": "Cojonnex/EHL", "alias": ["Lausanne, Cojonnex/EHL"], "lines": ["45", "N2"], "lat": 46.56182, "lon": 6.68254},
+{"id": "cojonnex-ehl", "name": "Cojonnex/EHL", "alias": ["Lausanne, Cojonnex/EHL"], "lines": ["45", "64", "N2"], "lat": 46.56182, "lon": 6.68254},
 {"id": "colice", "name": "Villars-Ste-Croix, Colice", "short": "Colice", "alias": ["Colice Villars-Ste-Croix"], "lines": ["32", "35", "N4"], "lat": 46.562537, "lon": 6.566298},
 {"id": "colline", "name": "Lutry, Colline", "short": "Colline", "alias": ["Colline Lutry"], "lines": ["68", "N6"], "lat": 46.510951, "lon": 6.678956},
 {"id": "concorde", "name": "Chavannes, Concorde", "short": "Concorde", "alias": ["Chavannes-R., Concorde", "Concorde Chavannes"], "lines": ["31", "32", "N5"], "lat": 46.532041, "lon": 6.574509},
@@ -297,7 +297,7 @@
 {"id": "marronnier", "name": "Paudex, Marronnier", "short": "Marronnier", "alias": ["Marronnier Paudex"], "lines": ["9", "N6"], "lat": 46.505739, "lon": 6.675417},
 {"id": "martheray", "name": "Cheseaux, Martheray", "short": "Martheray", "alias": ["Cheseaux-sur-L., Martheray", "Martheray Cheseaux"], "lines": ["54"], "lat": 46.581501, "lon": 6.596895},
 {"id": "martines", "name": "Le Mont, Martines", "short": "Martines", "alias": ["Le Mont-sur-L., Martines", "Martines Le Mont"], "lines": ["8", "N1"], "lat": 46.546334, "lon": 6.631857},
-{"id": "mauvernay", "name": "Mauvernay", "alias": ["Lausanne, Mauvernay"], "lines": ["45", "N2"], "lat": 46.564544, "lon": 6.688918},
+{"id": "mauvernay", "name": "Mauvernay", "alias": ["Lausanne, Mauvernay"], "lines": ["45", "64", "N2"], "lat": 46.564544, "lon": 6.688918},
 {"id": "memise", "name": "Mémise", "alias": ["Lausanne, Mémise"], "lines": ["8", "16", "18"], "lat": 46.527443, "lon": 6.633232},
 {"id": "metairie", "name": "Pully, Métairie", "short": "Métairie", "alias": ["Métairie Pully"], "lines": ["8", "25"], "lat": 46.510024, "lon": 6.640814},
 {"id": "mex-village", "name": "Mex, Village", "short": "Village", "amb": true, "alias": ["Mex VD, village", "Village Mex"], "lines": ["58"], "lat": 46.578081, "lon": 6.554117},
@@ -461,5 +461,5 @@
 {"id": "vorsiaz", "name": "Renens, Vorsiaz", "short": "Vorsiaz", "alias": ["Renens VD, Vorsiaz", "Vorsiaz Renens"], "lines": ["18", "N4"], "lat": 46.535316, "lon": 6.598153},
 {"id": "vufflens-la-ville-gare", "name": "Vufflens-la-Ville, Gare", "short": "Gare", "amb": true, "alias": ["Gare Vufflens-la-Ville"], "lines": ["56"], "lat": 46.577179, "lon": 6.531345},
 {"id": "vulliemin", "name": "Vulliemin", "alias": ["Lausanne, Vulliemin"], "lines": ["16"], "lat": 46.527727, "lon": 6.634076},
-{"id": "vulliette", "name": "Vulliette", "alias": ["Lausanne, Vulliette"], "lines": ["45", "54", "N2"], "lat": 46.558034, "lon": 6.681444}
+{"id": "vulliette", "name": "Vulliette", "alias": ["Lausanne, Vulliette"], "lines": ["45", "54", "64", "N2"], "lat": 46.558034, "lon": 6.681444}
 ]
