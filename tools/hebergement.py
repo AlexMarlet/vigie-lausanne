@@ -169,8 +169,10 @@ def resume_ds(lignes):
 
 def dnssec_detail(serveurs):
     """DNSSEC vu de près : DS au registre (serveur de .ch) et, chez les serveurs du domaine, clés et CDS publiés.
-    Le registre .ch (Switch) relit chaque jour les CDS et active tout seul un DS publié de façon stable plus de trois
-    jours : tant que les serveurs du domaine publient un CDS, désactiver DNSSEC chez le registraire ne tient pas."""
+    Le registre .ch (Switch) relit chaque jour les CDS et active tout seul le DS : dès le relevé suivant si l'hébergeur
+    DNS confirme le CDS par un signal signé (RFC 9615, `_dsboot`, ce que fait Cloudflare), sinon après plus de trois
+    jours sans changement. Tant que les serveurs du domaine publient un CDS, désactiver DNSSEC chez le registraire ne
+    tient pas."""
     fqdn = DOMAINE + "."
     parents = dns(DOMAINE.rsplit(".", 1)[-1], "NS")[2]
     ds = dig_lignes(parents[0], fqdn, "DS") if parents else []
@@ -299,7 +301,7 @@ def main():
             suite = "Active « Always Use HTTPS » dans Cloudflare (SSL/TLS → Edge Certificates)."
         elif not ds and cles:
             suite = ("Étape 10 (suite) : Cloudflare signe la zone"
-                     + (" et publie un CDS : le registre .ch ajoutera l'enregistrement DS tout seul (quelques jours)" if cds else "")
+                     + (" et publie un CDS : le registre .ch ajoutera l'enregistrement DS tout seul (en général dès le lendemain)" if cds else "")
                      + ". Pour aller plus vite, recopie l'enregistrement DS de Cloudflare chez Infomaniak (page du domaine "
                      "→ DNSSEC) et envoie une capture à Claude avant de valider.")
         elif not ds:
