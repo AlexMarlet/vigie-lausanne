@@ -23,9 +23,9 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 LARGEUR, HAUTEUR = 1200, 630          # format conseillé par Facebook, X, LinkedIn ; Telegram et WhatsApp l'affichent en grand
 POIDS_MAX = 300_000                   # WhatsApp n'affiche plus l'image au-delà d'environ 300 Ko
-# centre de Lausanne, d'un bout de lac (Ouchy) à la Sallaz, de Malley à Pully : là où sont la plupart des signalements
-# de démo ; zoom 14, celui où l'app montre les noms des arrêts
-CENTRE, ZOOM = [46.5195, 6.627], 14
+# centre de Lausanne, d'Ouchy à la Sallaz, de Renens (terminus du tram 5, pas collé au coin) à Pully : là où sont la
+# plupart des signalements de démo ; zoom 14, celui où l'app montre les noms des arrêts
+CENTRE, ZOOM = [46.5214, 6.6236], 14
 
 # Garde la carte Leaflet de l'app (créée dans sa fonction) pour la cadrer
 CAPTURE = """
