@@ -323,6 +323,8 @@ def call_function(url: str, body: dict | None, secret: str | None) -> tuple[int,
             return r.status, r.read().decode("utf-8", "replace")
     except urllib.error.HTTPError as e:
         return e.code, e.read().decode("utf-8", "replace")
+    except (TimeoutError, urllib.error.URLError, OSError) as e:   # délai dépassé, coupure : statut 0, annoncé par l'appelant
+        return 0, f"pas de réponse ({getattr(e, 'reason', e)})"
 
 
 def webhook(token: str) -> None:
@@ -374,17 +376,20 @@ def webhook(token: str) -> None:
         note("warning", "Mémoire des suites", "indisponible : chaque message est placé seul (« ils montent dans le 8 » "
              f"ne complète pas le message d'avant). Réponse : HTTP {status} {answer[:160] or body[:160]}")
     # suite du signalement d'une autre personne (mémoire du groupe) : deux messages simulés dans le premier groupe de
-    # test, où le bot n'enregistre rien ; sa réponse revient ici (appel direct de la fonction : rien n'est envoyé)
+    # test, où le bot n'enregistre rien ; sa réponse revient ici (appel direct de la fonction : rien n'est envoyé).
+    # Deux auteurs inventés propres à ce passage : relancé dans le quart d'heure, le même auteur répéterait « montés
+    # dans le 18 » sans rien de neuf, et le bot, à raison, ne répondrait rien
     essai = next((t for t in re.split(r"[\s,;]+", os.environ.get("VIGIE_TG_TEST_CHAT_ID", "")) if t), "")
     if re.fullmatch(r"-?\d+", essai):
         now = int(time.time())
+        auteur = 9_000_000_000 + (now % 100_000_000) * 2
 
         def dans_le_groupe(qui: int, n: int, text: str, date: int) -> dict:
-            return {"update_id": 10 + n, "message": {"message_id": 900000 + n, "date": date,
+            return {"update_id": 10 + n, "message": {"message_id": now * 10 + n, "date": date,
                     "chat": {"id": int(essai), "type": "supergroup", "title": "test"},
                     "from": {"id": qui, "is_bot": False, "first_name": "test"}, "text": text}}
-        call_function(url, dans_le_groupe(990001, 1, "Contrôleurs à la Borde", now - 60), secret)
-        status, body = call_function(url, dans_le_groupe(990002, 2, "Sont montés dans le 18 direction centre", now), secret)
+        call_function(url, dans_le_groupe(auteur, 1, "Contrôleurs à la Borde", now - 60), secret)
+        status, body = call_function(url, dans_le_groupe(auteur + 1, 2, "Sont montés dans le 18 direction centre", now), secret)
         try:
             answer = json.loads(body).get("text", "")
         except ValueError:
