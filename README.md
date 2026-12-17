@@ -96,7 +96,7 @@ Une ligne peu observée suit donc la moyenne du réseau. La légende de l'app af
 
 ## Réseau (horaire officiel)
 
-`tools/reseau.json` contient les 460+ arrêts et les 47 lignes : celles des tl (métro, bus, lignes de nuit) et le
+`tools/reseau.json` contient les 460+ arrêts et les 47 lignes : celles des tl (métro, tram, bus, lignes de nuit) et le
 **LEB** (train Lausanne-Flon – Echallens – Bercher, « R20 » dans l'horaire), avec, pour chaque sens, l'ordre des arrêts.
 Il est produit à partir de l'horaire officiel suisse au format GTFS
 ([opentransportdata.swiss](https://opentransportdata.swiss)) par le workflow **Réseau tl**, chaque lundi : il télécharge
@@ -105,6 +105,13 @@ que si les arrêts ou les lignes ont changé.
 
 - Sens d'une ligne = un terminus des parcours réguliers (au moins 10 % des courses). Les courses partielles comptent pour le parcours complet (un terminus intermédiaire n'est proposé que s'il reçoit au moins 35 % des courses), une rallonge rare (dépôt, moins de 15 %) est ignorée, une branche devient un sens à part. Un arrêt liste les lignes qui y proposent un sens (sinon toutes celles qui y passent).
 - `tools/arrets.json` garde les identifiants des arrêts historiques (retrouvés par position) et les alias du groupe (« st f », « poly »…). Pour ajouter un alias : une entrée `{"id": …, "alias": […]}`.
+- Tram : la ligne 5 (Lausanne-Flon – Renens-Gare, 10 arrêts, depuis le 13 décembre 2026) est tracée sur la carte
+  comme le métro et le LEB, avec ses stations marquées : l'app traite « sur rail » les lignes de type métro, tram ou
+  train dans l'horaire (pas d'après leur numéro : les tl réservent 1 à 4 aux métros et 5-6 aux trams dans leur future
+  numérotation). Couleur prune (`COLORS` dans `tools/build_network.py`, plus claire en thème sombre), choisie loin du
+  jaune-orange-rouge des signalements et distincte de M1, M2 et LEB, aussi pour les daltoniens. « Le tram » sans
+  numéro, dans un message, désigne la ligne 5 ; « Sébeillon », « la Croisée », « ECAL » ou « Hôtel-de-Ville » (Renens)
+  désignent ses arrêts (`tools/arrets.json`).
 - LEB : ses trains forment une seule ligne « LEB » (ses bus de remplacement sont ignorés) ; ses gares du Flon, de Chauderon et de Prilly-Chasseur rejoignent les arrêts de bus du même nom. Un message écrit « LEB » ou « R20 ». Deux arrêts du même nom (« Bel-Air » à Lausanne et la gare du LEB à Cheseaux) : la ligne citée choisit.
 - En local : `python3 tools/fetch_gtfs.py gtfs.zip && python3 tools/build_network.py gtfs.zip` (fichier d'environ 280 Mo).
 
@@ -349,8 +356,8 @@ Vigie.
 
 | Commande | Vérifie |
 |---|---|
-| `node core/test-core.js` | parseur de messages (82 cas, sur les 463 arrêts), confiance, sens, position estimée, vitesse apprise |
-| `node core/test-bot.mjs` | bot Telegram : signalements tirés des messages, réponses « partis », suites (« ils montent dans le 8 », et après le signalement d'une autre personne : « sont montés dans le 18 »), questions et hors-sujet, sens approché, deux arrêts dans un message, empreintes, autres groupes, groupe de test, messages privés, relais des signalements de l'app (jamais relus, texte, quoi publier) |
+| `node core/test-core.js` | parseur de messages (87 cas, sur les 461 arrêts), confiance, sens, position estimée, vitesse apprise |
+| `node core/test-bot.mjs` | bot Telegram : signalements tirés des messages (« dans le tram » : ligne 5), réponses « partis », suites (« ils montent dans le 8 », et après le signalement d'une autre personne : « sont montés dans le 18 »), questions et hors-sujet, sens approché, deux arrêts dans un message, empreintes, autres groupes, groupe de test, messages privés, relais des signalements de l'app (jamais relus, texte, quoi publier) |
 | `npx deno@2.9.6 run --allow-env --allow-net --allow-read --node-modules-dir=none tools/test_suites.ts` | mémoire des suites du bot sur un vrai PostgreSQL : table, lecture, mise à jour, rien au-delà de 30 min (`SUPABASE_DB_URL`, après `node tools/bot_bundle.mjs`) |
 | `npx deno@2.9.6 run --allow-env --allow-net --allow-read --node-modules-dir=none tools/test_relais.ts` | relais des signalements de l'app sur un vrai PostgreSQL : déclencheur (seulement pour l'app), publication, regroupement, « plus là » (rien dans le groupe), jamais deux fois, erreurs de Telegram (après `test_schema.py`) |
 | `npx deno@2.9.6 run --node-modules-dir=none tools/test_visites.ts` | visites du site lues chez Cloudflare (faux Cloudflare, sans réseau) : minuit à Lausanne, requête, mise en forme, jeton refusé, filtre des robots refusé, erreurs, délai, résultat gardé 5 minutes |

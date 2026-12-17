@@ -78,6 +78,7 @@ function linesIn(norm) {
   t.forEach((w, i) => {
     if (/^m[123]$/.test(w)) { prev = true; return; }
     if (w === "leb" || w === "r20") { add("LEB"); prev = true; return; }   // train Lausanne-Echallens-Bercher (R20)
+    if (/^tram(?:way)?s?$/.test(w)) { add("5"); prev = true; return; }    // le tram : ligne 5, seule ligne de tram
     if (w === "et" || w === "ou") return;
     if (/^\d{1,2}$/.test(w) && +w > 0 && !COUNT.test(t[i + 1] || "")) {
       const before = t.slice(Math.max(0, i - 2), i).join(" ");

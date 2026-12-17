@@ -180,8 +180,9 @@ def load_data(repo_url: str | None) -> tuple[dict, list]:
         if str(c["id"]) in labels:
             c["labelAt"] = labels[str(c["id"])]
         c["showLabel"] = c["name"] in coords.get("show_communes", [])
-    # lignes tracées sur la carte (métro et LEB) : le parcours le plus long, d'un terminus à l'autre
-    metro = {l["id"]: max((d["stops"] for d in l["dirs"]), key=len) for l in lines if l["type"] in ("metro", "train") and l["dirs"]}
+    # lignes tracées sur la carte (métro, tram et LEB) : le parcours le plus long, d'un terminus à l'autre
+    metro = {l["id"]: max((d["stops"] for d in l["dirs"]), key=len) for l in lines
+             if l["type"] in ("metro", "tram", "train") and l["dirs"]}
     colors = dict(coords["colors"])
     for l in lines:
         if l["id"] not in colors and l.get("color"):
@@ -208,14 +209,15 @@ def write_collector_stops(stops: list, lines: list) -> None:
 def write_dashboard(dist: pathlib.Path, data: dict, config: dict, common_head: str) -> None:
     """Page privée /apprentissage/ : ce que le modèle apprend, en direct (fonction Supabase « stats », clé privée).
     Le réseau y est réduit à ce qu'il faut pour nommer et placer les arrêts : noms de l'app, positions, ordre des
-    arrêts de chaque sens et tracé de M1, M2 et LEB (le parcours le plus long, comme sur la carte de l'app)."""
+    arrêts de chaque sens et tracé des lignes sur rail : M1, M2, tram 5 et LEB (le parcours le plus long, comme sur la
+    carte de l'app)."""
     out = dist / DASHBOARD
     out.mkdir()
     noms = {s["id"]: s["name"] for s in data["stops"]}
     pos = {s["id"]: [s["lat"], s["lon"]] for s in data["stops"] if s.get("lat") is not None and s.get("lon") is not None}
     sens = {l["id"]: {d["id"]: d["stops"] for d in l["dirs"]} for l in data["lines"]}
     trace = [{"ligne": lid, "ordre": i, "arret": sid, "lat": pos[sid][0], "lon": pos[sid][1]}
-             for lid in ("M1", "M2", "LEB") for i, sid in enumerate(data["metro"].get(lid, [])) if sid in pos]
+             for lid in data["metro"] for i, sid in enumerate(data["metro"][lid]) if sid in pos]
     (out / "reseau.json").write_text(json.dumps({"noms": noms, "pos": pos, "sens": sens, "trace": trace},
                                                 ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
     shutil.copy(NM / DASHBOARD_D3, out / "d3.min.js")
@@ -252,6 +254,7 @@ def render_app(template: str, head: str, data: dict, colors: dict, config: dict,
                       "window.VIGIE_CONFIG = " + as_js(config) + ";\n"
                       "window.VIGIE_DATA = " + as_js(data, separators=(",", ":")) + ";")
     out = out.replace("/*@M1@*/", colors["M1"]).replace("/*@M2@*/", colors["M2"]).replace("/*@LEB@*/", colors.get("LEB", "#2F855A"))
+    out = out.replace("/*@L5@*/", colors.get("5", "#6B2D5C"))
     out = out.replace("__LEAFLET_JS__", leaflet).replace("__SUPABASE_JS__", supabase)
     for marker, value in maplibre.items():
         out = out.replace(marker, value)

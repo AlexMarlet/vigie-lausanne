@@ -44,7 +44,9 @@ SHORT_SHARE = 0.35        # un terminus de courses partielles n'est proposé que
 MERGE_M = 300             # fusion de deux zones d'arrêt de même nom à moins de 300 m
 LEGACY_M = 350            # un arrêt historique est retrouvé à moins de 350 m
 CANTONS = r"\s+(?:VD|GE|FR|VS|NE|JU|BE)$"
-COLORS = {"M1": "#2B6CB0", "M2": "#7A4FC0", "M3": "#2F8F6B", "t1": "#C2410C", "LEB": "#2F855A"}
+# couleurs des lignes sur rail (l'horaire officiel n'en donne pas). Tram 5 : prune, loin du jaune-orange-rouge des
+# signalements et distincte de M1, M2 et LEB, aussi pour les daltoniens (variante claire en thème sombre : l'app)
+COLORS = {"M1": "#2B6CB0", "M2": "#7A4FC0", "M3": "#2F8F6B", "5": "#6B2D5C", "LEB": "#2F855A"}
 # noms de communes abrégés dans l'horaire officiel -> nom usuel (affichage et identifiants)
 TOWNS = {"Chavannes-R.": "Chavannes", "Le Mont-sur-L.": "Le Mont", "Le Mont-sur-Lausanne": "Le Mont",
          "Belmont-sur-L.": "Belmont", "Cheseaux-sur-L.": "Cheseaux", "Romanel-sur-L.": "Romanel",

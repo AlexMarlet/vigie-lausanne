@@ -204,6 +204,11 @@ async def main(url):
 
         n_stops = await page.evaluate("document.querySelectorAll('path.stop-bus, path.stop-metro').length")
         check(n_stops >= 300, f"réseau tl complet ({n_stops} arrêts)")
+        # lignes sur rail (métro, tram, LEB, d'après leur type dans l'horaire) : chacune tracée sur la carte
+        rails = await page.evaluate("""() => (window.VIGIE_DATA.lines || []).filter((l) => ['metro', 'tram', 'train'].includes(l.type))
+            .map((l) => [l.id, !!document.querySelector('path.line-' + CSS.escape(l.id))])""")
+        check(bool(rails) and all(ok for _, ok in rails),
+              "lignes sur rail tracées : " + ", ".join(lid + ("" if ok else " (absente)") for lid, ok in rails))
         # formulaire : Riponne, ligne M2 -> deux sens proposés (le formulaire est refermé sans envoi)
         dirs = []
         try:

@@ -36,6 +36,8 @@ RE_LINE = re.compile(r"\b(?:ligne|lignes|bus|trolley|trolleybus|l|n|no|num|numer
                      r"(?!\s(?:" + COUNT_WORDS + r")\b)")
 RE_LINE_DIR = re.compile(r"(?:^|\s)(\d{1,2})\s(?:direction|dir|vers)\b")
 RE_LEB = re.compile(r"\b(?:leb|r ?20)\b")   # train Lausanne-Echallens-Bercher (R20 dans l'horaire)
+# « dans le tram » sans numéro : la ligne 5, seule ligne de tram (Flon – Renens, depuis le 13 décembre 2026)
+TRAM, RE_TRAM = "5", re.compile(r"\btram(?:way)?s?\b")
 
 RE_QUESTION = re.compile(r"\b(qqn|quelqu un|quelquun|y a t il|y a t|ya t il|est ce qu|savez|sait on|des nouvelles|vous avez vu|dispo|"
                          r"il y en a|y en a|y a des|ya des|il y a des|y a du|ya du|qui sait|des infos|des news|ou ca|ou sont|ou ils|"
@@ -209,6 +211,8 @@ def find_line(norm: str) -> str | None:
     m = RE_LINE_DIR.search(norm)
     if m and int(m.group(1)) > 0:
         return str(int(m.group(1)))
+    if RE_TRAM.search(norm):
+        return TRAM
     return None
 
 

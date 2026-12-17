@@ -608,14 +608,14 @@
   dash.draw("chart-arrets", (el) => barresH(el, "top_arrets", "Les arrêts où le plus de contrôles ont été signalés", (r) => r.nom, 10));
   dash.draw("chart-lignes", (el) => barresH(el, "par_ligne", "Contrôles signalés par ligne citée", (r) => (r.ligne === "Sans ligne" ? r.ligne : "Ligne " + r.ligne), 16));
 
-  // Carte : arrêts signalés, taille selon le nombre de contrôles ; M1, M2 et LEB en gris
+  // Carte : arrêts signalés, taille selon le nombre de contrôles ; lignes sur rail (M1, M2, tram 5, LEB) en gris
   dash.draw("chart-carte", (el) => {
     const a = dash.data("top_arrets"), t = dash.data("trace");
     if (a.status !== "ok" || t.status !== "ok" || !a.data || !a.data.length) return vide(el, a.status === "ok" ? t.status : a.status);
     el.replaceChildren();
     const pts = a.data.filter((r) => r.lat != null && r.lon != null);
     const W = el.clientWidth || 340, H = Math.round(Math.min(460, Math.max(260, W * 0.8)));
-    const svg = svgIn(el, H, "Carte des arrêts où un contrôle a été signalé, avec les lignes M1, M2 et LEB");
+    const svg = svgIn(el, H, "Carte des arrêts où un contrôle a été signalé, avec les lignes M1, M2, 5 (tram) et LEB");
     const fit = pts.map((r) => [r.lon, r.lat]).concat(t.data.filter((r) => r.ligne !== "LEB").map((r) => [r.lon, r.lat]));
     const proj = d3.geoMercator().fitExtent([[18, 18], [W - 18, H - 18]], { type: "MultiPoint", coordinates: fit });
     const parLigne = d3.group(t.data, (r) => r.ligne);

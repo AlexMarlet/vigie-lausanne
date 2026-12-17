@@ -62,6 +62,10 @@
 {"id": "prilly-centre", "alias": ["prilly centre", "centre prilly"]},
 {"id": "st-sulpice-centre", "alias": ["st sulpice", "st sulpice centre"]},
 {"id": "bussigny-gare", "alias": ["bussigny", "bussigny gare", "gare bussigny"]},
-{"id": "grande-borde", "alias": ["borde", "la borde", "rue de la borde"]}
+{"id": "grande-borde", "alias": ["borde", "la borde", "rue de la borde"]},
+{"id": "halle-de-sebeillon", "alias": ["sebeillon"]},
+{"id": "croisee-tilleuls", "alias": ["croisee", "tilleuls", "croisee renens"]},
+{"id": "hotel-de-ville-ecal", "alias": ["hotel de ville", "hotel de ville renens", "ecal", "ecal renens"]},
+{"id": "galicien", "alias": ["malley galicien", "galicien malley"]}
 ]
 }

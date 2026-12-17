@@ -264,6 +264,19 @@ assert(autre.rows.length === 1 && !autre.merge && autre.rows[0].stop_id === "geo
 later(16);
 assert((await say("Ils montent dans le 8")).rows.length === 0, "plus de 15 minutes après : ne complète plus");
 
+// ---- tram (ligne 5, Flon – Renens, depuis le 13 décembre 2026) : « le tram » sans numéro, arrêts et sens
+next();
+const tram = (await say("contrôleurs dans le tram à Sébeillon direction Renens")).rows[0];
+assert(tram && tram.stop_id === "halle-de-sebeillon" && tram.line === "5" && tram.direction === "renens",
+  "« dans le tram à Sébeillon direction Renens » : Halle de Sébeillon, ligne 5 vers Renens");
+next();
+const tramC = (await say("contrôle tram à Port-Franc direction centre")).rows[0];
+assert(tramC && tramC.stop_id === "port-franc" && tramC.line === "5" && tramC.direction === "flon",
+  "« tram à Port-Franc direction centre » : ligne 5 vers le Flon");
+next();
+const tramM = (await say("5 contrôleurs à Galicien")).rows[0];
+assert(tramM && tramM.stop_id === "galicien" && tramM.line === null, "« 5 contrôleurs à Galicien » : un nombre, pas la ligne 5");
+
 // ---- suite du signalement d'une autre personne : « sont montés dans le 18 », sans arrêt ni sujet, juste après
 const R = { id: 81, is_bot: false, first_name: "R" }, S = { id: 82, is_bot: false, first_name: "S" }, T = { id: 83, is_bot: false, first_name: "T" };
 next();

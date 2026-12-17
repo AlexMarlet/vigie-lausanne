@@ -185,6 +185,8 @@
 
   // ---------- lignes ----------
   const COUNT_WORDS = "controleurs?|controleuses?|agents?|mecs?|gars|types?|personnes?|bleus?|schtroumpfs?|minutes?|min|mn|fois|chf|francs?|ans|avril";
+  // « dans le tram » sans numéro : la ligne 5, seule ligne de tram (Flon – Renens, depuis le 13 décembre 2026)
+  const TRAM = "5", RE_TRAM = /\btram(?:way)?s?\b/;
   function findLine(norm) {
     let m = norm.match(/\b(?:m|metro)\s?([123])\b/);
     if (m) return "M" + m[1];
@@ -194,6 +196,7 @@
     if (m && +m[1] > 0) return String(+m[1]);
     m = norm.match(new RegExp("(?:^|\\s)(\\d{1,2})\\s(?:direction|dir|vers)\\b"));
     if (m && +m[1] > 0) return String(+m[1]);
+    if (RE_TRAM.test(norm)) return TRAM;
     return null;
   }
 

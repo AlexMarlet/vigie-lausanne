@@ -691,5 +691,46 @@
    "kind": "controle",
    "stopId": "flon"
   }
+ },
+ {
+  "msg": "contrôleurs dans le tram à Sébeillon direction Renens",
+  "exp": {
+   "kind": "controle",
+   "stopId": "halle-de-sebeillon",
+   "line": "5",
+   "dirStopId": "renens"
+  }
+ },
+ {
+  "msg": "tram direction flon, contrôle à galicien",
+  "exp": {
+   "kind": "controle",
+   "stopId": "galicien",
+   "line": "5",
+   "dirStopId": "flon"
+  }
+ },
+ {
+  "msg": "contrôle à la Croisée",
+  "exp": {
+   "kind": "controle",
+   "stopId": "croisee-tilleuls"
+  }
+ },
+ {
+  "msg": "2 contrôleurs ECAL",
+  "exp": {
+   "kind": "controle",
+   "stopId": "hotel-de-ville-ecal",
+   "line": null
+  }
+ },
+ {
+  "msg": "5 contrôleurs à Malley",
+  "exp": {
+   "kind": "controle",
+   "stopId": "malley",
+   "line": null
+  }
  }
 ]
