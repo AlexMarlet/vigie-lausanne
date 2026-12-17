@@ -477,7 +477,7 @@
       .attr("d", (r) => vbar(x(r.heure), y(r.controles + r.partis), bw, Math.max(0, y(r.controles) - y(r.controles + r.partis) - 2), 4));
     svg.append("line").attr("class", "vg-base").attr("x1", m.l).attr("x2", W - m.r).attr("y1", y(0)).attr("y2", y(0));
     // heures : un intervalle qui divise 24 (mêmes repères chaque jour) et laisse la place au texte, sinon aucune ;
-    // jours : à minuit, un sur deux ou un par semaine si la place manque ; le premier jour, entamé, seulement
+    // jours : à minuit, un sur deux, un par semaine ou moins si la place manque ; le premier jour, entamé, seulement
     // s'il ne touche pas le suivant ; rien qui déborde du graphique ou touche les graduations de gauche
     const heureDe = (r) => Number(new Intl.DateTimeFormat("en-GB", { timeZone: "Europe/Zurich", hour: "numeric", hourCycle: "h23" }).format(new Date(r.heure)));
     const pos = data.map((r, i) => ({ r, i, h: heureDe(r), left: x(r.heure), cx: x(r.heure) + bw / 2 }));
@@ -488,7 +488,8 @@
       ax.append("text").attr("x", o.cx).attr("y", H - 26).attr("text-anchor", "middle").text(o.h + " h"));
     const nomJour = (o) => F.jourSem.format(new Date(o.r.heure));
     const dw = textWidth(svg, pos.filter((o) => o.h === 0 || o.i === 0).map(nomJour)) + 10;
-    const parJours = [1, 2, 7].find((k) => k * 24 * step >= dw) || 14;
+    // un jour sur 1, 2 ou 7, puis autant de semaines entières qu'il faut (longue période sur un téléphone)
+    const parJours = [1, 2, 7].find((k) => k * 24 * step >= dw) || 7 * Math.ceil(dw / (7 * 24 * step));
     const jours = pos.filter((o) => o.h === 0).filter((o, k) => k % parJours === 0 && o.left + dw - 10 <= W);
     if (pos[0].h !== 0 && pos[0].left + dw - 10 <= W && (!jours.length || pos[0].left + dw <= jours[0].left)) jours.unshift(pos[0]);
     jours.forEach((o) => ax.append("text").attr("x", o.left).attr("y", H - 8).attr("text-anchor", "start")

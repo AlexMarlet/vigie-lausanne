@@ -364,7 +364,7 @@ Vigie.
 | `python3 collector/test_parser.py` | la version Python du parseur donne les mêmes résultats |
 | `python3 tools/test_network.py` | extraction du réseau sur un petit GTFS fabriqué (sens, branches, courses partielles, fusion d'arrêts) |
 | `python3 supabase/test_schema.py` | mise à jour depuis l'ancien schéma, règles d'accès, anti-spam (par appareil et par réseau, adresse non falsifiable), sens, archive anonyme, apprentissage, sur un vrai PostgreSQL |
-| `python3 tools/test_tableau.py` | page Apprentissage dans Chromium, données fictives : accès privé, lien personnel, chiffres et graphiques, mise en page du téléphone à l'ordinateur, mise à jour en temps réel, clé refusée, visites de l'app (chiffres, graphiques, messages sans jeton ou si Cloudflare refuse) (après `python3 tools/build_app.py`) |
+| `python3 tools/test_tableau.py` | page Apprentissage dans Chromium, données fictives : accès privé, lien personnel, chiffres et graphiques, mise en page du téléphone à l'ordinateur, mise à jour en temps réel, clé refusée, visites de l'app (chiffres, graphiques, messages sans jeton ou si Cloudflare refuse), longue période sur téléphone (noms de jour espacés) (après `python3 tools/build_app.py`) |
 
 La CI (`.github/workflows/ci.yml`) les lance à chaque push, avec une base PostgreSQL 17 jetable.
 

@@ -34,8 +34,9 @@ def check(cond, label):
     print(("✓ " if cond else "✗ ") + label, flush=True)
 
 
-def fixture() -> dict:
-    """Statistiques fictives au format de la fonction « stats », sur des arrêts réels de M1 et M2."""
+def fixture(nb_jours: int = 9) -> dict:
+    """Statistiques fictives au format de la fonction « stats », sur des arrêts réels de M1 et M2 ; messages Telegram
+    heure par heure sur `nb_jours` jours."""
     net = json.loads((DIST / "apprentissage/reseau.json").read_text(encoding="utf-8"))
     m1, m2 = net["sens"]["M1"], net["sens"]["M2"]
     d1, d2 = sorted(m1)[0], sorted(m2)[0]
@@ -43,7 +44,7 @@ def fixture() -> dict:
     t0 = dt.datetime(2026, 11, 9, 7, 0, tzinfo=dt.timezone.utc)
     iso = lambda t: t.isoformat().replace("+00:00", "Z")
     telegram = []
-    for h in range(0, 24 * 9):
+    for h in range(0, 24 * nb_jours):
         t = t0 + dt.timedelta(hours=h)
         n = (h * 7) % 5 if 6 <= (t.hour + 1) % 24 <= 21 else 0
         if n:
@@ -52,7 +53,7 @@ def fixture() -> dict:
             telegram.append({"heure": iso(t), "kind": "fin", "n": 1})
     ctl = sum(r["n"] for r in telegram if r["kind"] == "controle")
     fin = sum(r["n"] for r in telegram if r["kind"] == "fin")
-    last = iso(t0 + dt.timedelta(hours=24 * 9 - 2))
+    last = iso(t0 + dt.timedelta(hours=24 * nb_jours - 2))
     jours = {}
     for r in telegram:
         j = r["heure"][:10]
@@ -68,7 +69,7 @@ def fixture() -> dict:
     paires.sort(key=lambda p: p["at"])
     stops = [a1[0], a1[3], a1[5], a1[-1], a2[0], a2[4], a2[-1], a1[8]]
     return {
-        "genere": iso(t0 + dt.timedelta(days=9)),
+        "genere": iso(t0 + dt.timedelta(days=nb_jours)),
         "totaux": [
             {"src": "telegram", "kind": "controle", "of_kind": "", "n": ctl, "premier": iso(t0), "dernier": last},
             {"src": "telegram", "kind": "fin", "of_kind": "controle", "n": fin, "premier": iso(t0), "dernier": last},
@@ -303,6 +304,21 @@ async def main():
                 (ROOT / "build").mkdir(exist_ok=True)
                 await page.screenshot(path=str(ROOT / "build/tableau-390.png"), full_page=True)
             await ctx.close()
+
+        # 2 bis. longue période (messages Telegram sur 200 jours), sur téléphone : les noms de jour du graphique des
+        # heures s'espacent (par semaines entières) au lieu de se chevaucher
+        court, state["data"] = state["data"], fixture(200)
+        for width in (360, 390):
+            ctx, page, errors = await new_page(width)
+            await page.goto(url + "#cle=" + CLE)
+            await page.wait_for_selector("#tableau:not([hidden]) [data-draw='chart-heures'] svg", timeout=15000)
+            await page.wait_for_timeout(300)
+            overlaps = await page.evaluate(CHEVAUCHEMENTS)
+            jours = await page.eval_on_selector_all("[data-draw='chart-heures'] .vg-axis text[text-anchor='start']", "els => els.length")
+            check(not overlaps and jours >= 3, f"{width} px, 200 jours : {jours} noms de jour, aucun texte qui en chevauche un autre {overlaps[:4]}")
+            check(not errors, f"{width} px, 200 jours : aucune erreur JavaScript " + "; ".join(errors[:3]))
+            await ctx.close()
+        state["data"] = court
 
         # 3. mise à jour en direct : un signalement annoncé, un nouveau couple apparaît, surligné
         ctx, page, errors = await new_page(820)
