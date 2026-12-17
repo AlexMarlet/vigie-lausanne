@@ -74,7 +74,12 @@ async def main(url: str, key: str):
             attendus = 13 if etat == "ok" else 6
             check(charts == attendus, f"{attendus} graphiques dessinés ({charts})")
             overlaps = await page.evaluate(chev)
-            check(not overlaps, f"aucun texte qui en chevauche un autre ({len(overlaps)})")
+            # en cas d'échec : quels graphiques (leur identifiant seulement : leurs textes sont des statistiques)
+            ou = {}
+            for o in overlaps:
+                ou[o[0]] = ou.get(o[0], 0) + 1
+            check(not overlaps, f"aucun texte qui en chevauche un autre ({len(overlaps)}"
+                  + (" : " + ", ".join(f"{k} {n}" for k, n in sorted(ou.items())) if ou else "") + ")")
             live = False
             for _ in range(40):
                 if "en direct" in ((await page.text_content("#etat-texte")) or "").lower():
